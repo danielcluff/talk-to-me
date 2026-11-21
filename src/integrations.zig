@@ -168,7 +168,65 @@ fn hookCodex(ctx: *Ctx, args: []const []const u8) !void {
     if (!main.eql(in.type, "agent-turn-complete")) return;
     const msg = in.@"last-assistant-message" orelse "";
     if (title_turn.isTitleTurn(ctx.arena, msg)) return;
+    // subagents and guardian reviews finish turns too, mid-work
+    if (in.@"thread-id".len > 0) if (codexThreadMeta(ctx, in.@"thread-id")) |line| {
+        if (!title_turn.isUserThread(ctx.arena, line)) return;
+    };
     try speakReply(ctx, "codex", in.cwd, in.@"thread-id", msg);
+}
+
+/// The first line (session_meta) of the session file of Codex thread `id`:
+/// $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, newest days
+/// first. Null if it isn't found within the last couple of months of days.
+fn codexThreadMeta(ctx: *Ctx, id: []const u8) ?[]const u8 {
+    for (id) |ch| if (!(std.ascii.isAlphanumeric(ch) or ch == '-')) return null;
+    const codex_home = if (ctx.environ.get("CODEX_HOME")) |ch| ch else std.fs.path.join(ctx.arena, &.{ home(ctx) catch return null, ".codex" }) catch return null;
+    const sessions = std.fs.path.join(ctx.arena, &.{ codex_home, "sessions" }) catch return null;
+    const suffix = std.fmt.allocPrint(ctx.arena, "-{s}.jsonl", .{id}) catch return null;
+    var days_left: usize = 62;
+    for (sortedDesc(ctx, sessions)) |year| {
+        const ydir = std.fs.path.join(ctx.arena, &.{ sessions, year }) catch return null;
+        for (sortedDesc(ctx, ydir)) |month| {
+            const mdir = std.fs.path.join(ctx.arena, &.{ ydir, month }) catch return null;
+            for (sortedDesc(ctx, mdir)) |day| {
+                if (days_left == 0) return null;
+                days_left -= 1;
+                const ddir = std.fs.path.join(ctx.arena, &.{ mdir, day }) catch return null;
+                for (sortedDesc(ctx, ddir)) |name| {
+                    if (!std.mem.endsWith(u8, name, suffix)) continue;
+                    return firstLine(ctx, std.fs.path.join(ctx.arena, &.{ ddir, name }) catch return null);
+                }
+            }
+        }
+    }
+    return null;
+}
+
+/// Names in a directory, newest (largest) first; empty if it can't be read.
+fn sortedDesc(ctx: *Ctx, dir: []const u8) []const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch return names.items;
+    defer d.close(ctx.io);
+    var it = d.iterate();
+    while (it.next(ctx.io) catch null) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        names.append(ctx.arena, ctx.arena.dupe(u8, e.name) catch continue) catch continue;
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn gt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.order(u8, x, y) == .gt;
+        }
+    }.gt);
+    return names.items;
+}
+
+fn firstLine(ctx: *Ctx, path: []const u8) ?[]const u8 {
+    const f = Io.Dir.cwd().openFile(ctx.io, path, .{}) catch return null;
+    defer f.close(ctx.io);
+    // session_meta carries the base instructions, so it can be long
+    const buf = ctx.arena.alloc(u8, 4 << 20) catch return null;
+    var r = f.reader(ctx.io, buf);
+    return r.interface.takeDelimiter('\n') catch null;
 }
 
 

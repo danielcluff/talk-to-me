@@ -61,6 +61,11 @@ pub const Settings = struct {
     paired_origins: []const []const u8 = &.{},
     /// pronunciation dictionary, applied before sentence splitting
     dictionary: []const DictionaryEntry = &.{},
+    /// say "End of document." after a long read (files, selection, clipboard,
+    /// browser pages; never agent replies or messages)
+    end_notice: bool = true,
+    /// what counts as long: the estimated reading time, in minutes
+    end_notice_minutes: u32 = 10,
     briefing: Briefing = .{},
 };
 

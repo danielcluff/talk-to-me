@@ -244,7 +244,8 @@ async function startReading(opts) {
   }
   const res = await api("POST", "/v1/speak", {
     chunks: chunks.length ? chunks : undefined,
-    text: chunks.length ? undefined : text,
+    // a page summary sends both: the outline to summarize, the chunks to read on "yes"
+    text: chunks.length && opts.kind !== "article" ? undefined : text || undefined,
     format: "text",
     source: { app: "browser", label: opts.label || "", session: "tab-" + opts.tabId },
     policy: opts.policy || "interrupt",
@@ -256,6 +257,11 @@ async function startReading(opts) {
   }
   if (res.json.dropped) {
     toastTab(opts.tabId, "Not read: " + res.json.dropped);
+    return;
+  }
+  if (res.json.summarizing) {
+    // the app speaks the summary when it's ready (no sentence highlighting)
+    toastTab(opts.tabId, "Summarizing this page…");
     return;
   }
   // a new read in another tab replaces the highlight there
@@ -322,6 +328,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     case "start":
       startReading({
         chunks: msg.chunks,
+        text: msg.text,
         label: msg.label,
         policy: msg.policy,
         kind: msg.kind,
@@ -363,11 +370,12 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: "read-selection", title: "Read with Talk to Me", contexts: ["selection"] });
     chrome.contextMenus.create({ id: "read-page", title: "Read this tab with Talk to Me", contexts: ["page"] });
+    chrome.contextMenus.create({ id: "summarize-page", title: "Summarize this tab with Talk to Me", contexts: ["page"] });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  const scope = info.menuItemId === "read-selection" ? "selection" : "page";
+  const scope = info.menuItemId === "read-selection" ? "selection" : info.menuItemId === "summarize-page" ? "summary" : "page";
   if (tab && tab.id != null) sendOrInject(tab.id, { t: "read", scope: scope }).catch(() => {});
 });
 

@@ -182,6 +182,13 @@
       toast(scope === "selection" ? "Nothing is selected" : "Nothing to read here");
       return;
     }
+    if (scope === "summary") {
+      // the app's summarizer reads the article; "yes" then reads it in full
+      // the outline keeps headings and lists so the summary can go section by section
+      const text = result.root ? T.outline(result.root) : "";
+      send({ t: "start", chunks: result.chunks.map((c) => c.text), text: text, label: result.label || document.title || "", policy: "interrupt", kind: "article" });
+      return;
+    }
     start(result.chunks, scope === "selection" ? "Selection" : result.label, null);
   }
 

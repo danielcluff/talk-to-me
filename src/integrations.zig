@@ -1,7 +1,9 @@
 //! Agent integrations for the talktome CLI:
 //!   talktome hook claude|codex|opencode   turn an agent's end-of-turn payload into speech
-//!   talktome mcp [--app NAME]              stdio MCP server (speak, stop, list_voices)
 //!   talktome install|uninstall TARGET      claude | codex | opencode | herdr
+//!
+//! Agents speak mid-task by running `talktome speak` (main.zig); install puts
+//! a skill that teaches them how next to each agent's hook.
 //!   talktome integrations [--json]         what is installed
 //!
 //! Hooks never fail the agent: errors go to stderr and the exit code is 0.
@@ -236,164 +238,6 @@ fn hookOpencode(ctx: *Ctx) !void {
     try speakReply(ctx, "opencode", in.cwd, in.session_id, in.text);
 }
 
-// ------------------------------------------------------------------ MCP
-
-const mcp_tools =
-    \\[
-    \\  {"name": "speak",
-    \\   "description": "Say something out loud to the user through Talk to Me (local text-to-speech). Use it for short updates the user should hear, such as a finished task or a question that needs them. Markdown is read naturally; code blocks are skipped.",
-    \\   "inputSchema": {"type": "object", "properties": {
-    \\     "text": {"type": "string", "description": "What to say."},
-    \\     "interrupt": {"type": "boolean", "description": "Stop what is playing and say this now. Default: queue after it."},
-    \\     "voice": {"type": "string", "description": "Optional voice name (see list_voices)."}
-    \\   }, "required": ["text"]}},
-    \\  {"name": "stop",
-    \\   "description": "Stop speaking and clear the Talk to Me queue.",
-    \\   "inputSchema": {"type": "object", "properties": {}}},
-    \\  {"name": "list_voices",
-    \\   "description": "List the voices of the active Talk to Me model.",
-    \\   "inputSchema": {"type": "object", "properties": {}}}
-    \\]
-;
-
-/// Model Context Protocol over stdio: one JSON-RPC message per line.
-pub fn mcp(ctx: *Ctx, rest: []const []const u8) !void {
-    var app: []const u8 = "mcp";
-    if (rest.len >= 2 and main.eql(rest[0], "--app")) app = rest[1];
-
-    var in_buf: [64 << 10]u8 = undefined;
-    var reader = Io.File.stdin().reader(ctx.io, &in_buf);
-    var out_buf: [16 << 10]u8 = undefined;
-    var writer = Io.File.stdout().writer(ctx.io, &out_buf);
-    const w = &writer.interface;
-
-    var scratch: std.heap.ArenaAllocator = .init(ctx.gpa);
-    defer scratch.deinit();
-    while (reader.interface.takeDelimiter('\n') catch null) |line| {
-        _ = scratch.reset(.retain_capacity);
-        const a = scratch.allocator();
-        const trimmed = std.mem.trim(u8, line, " \t\r");
-        if (trimmed.len == 0) continue;
-        const msg = std.json.parseFromSliceLeaky(std.json.Value, a, trimmed, .{}) catch {
-            try writeRpc(w, a, .null, null, .{ .code = -32700, .message = "parse error" });
-            continue;
-        };
-        if (msg != .object) continue;
-        const id = msg.object.get("id") orelse continue; // notification: no reply
-        const method = if (msg.object.get("method")) |m| (if (m == .string) m.string else "") else "";
-        const params = msg.object.get("params");
-        var sub = ctx.*;
-        sub.arena = a;
-
-        if (main.eql(method, "initialize")) {
-            const version = blk: {
-                if (params) |p| if (p == .object) if (p.object.get("protocolVersion")) |v| if (v == .string) break :blk v.string;
-                break :blk "2025-06-18";
-            };
-            try writeRpc(w, a, id, .{
-                .protocolVersion = version,
-                .capabilities = .{ .tools = Empty{} },
-                .serverInfo = .{ .name = "talk-to-me", .version = @import("server.zig").version },
-            }, null);
-        } else if (main.eql(method, "ping")) {
-            try writeRpc(w, a, id, Empty{}, null);
-        } else if (main.eql(method, "tools/list")) {
-            const tools = try std.json.parseFromSliceLeaky(std.json.Value, a, mcp_tools, .{});
-            try writeRpc(w, a, id, .{ .tools = tools }, null);
-        } else if (main.eql(method, "tools/call")) {
-            var failed = false;
-            const text = callTool(&sub, app, params) catch |err| blk: {
-                failed = true;
-                break :blk switch (err) {
-                    // the server's own message, e.g. "speed must be 0.25-4"
-                    error.Reported => if (sub.last_error.len > 0) sub.last_error else "Talk to Me is not available (is the app running?)",
-                    else => @errorName(err),
-                };
-            };
-            try writeRpc(w, a, id, .{
-                .content = &[_]struct { type: []const u8, text: []const u8 }{.{ .type = "text", .text = text }},
-                .isError = failed,
-            }, null);
-        } else {
-            try writeRpc(w, a, id, null, .{ .code = -32601, .message = "method not found" });
-        }
-    }
-}
-
-const RpcError = struct { code: i32, message: []const u8 };
-/// Serializes as {} (an anonymous `.{}` is an empty tuple and becomes []).
-const Empty = struct {};
-
-fn writeRpc(w: *Io.Writer, a: std.mem.Allocator, id: std.json.Value, result: anytype, err: ?RpcError) !void {
-    const line = if (err) |e|
-        try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = id, .@"error" = e }, .{})
-    else
-        try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = id, .result = result }, .{});
-    try w.writeAll(line);
-    try w.writeAll("\n");
-    try w.flush();
-}
-
-fn argString(params: ?std.json.Value, name: []const u8) ?[]const u8 {
-    const p = params orelse return null;
-    if (p != .object) return null;
-    const args = p.object.get("arguments") orelse return null;
-    if (args != .object) return null;
-    const v = args.object.get(name) orelse return null;
-    return if (v == .string) v.string else null;
-}
-
-fn argBool(params: ?std.json.Value, name: []const u8) bool {
-    const p = params orelse return false;
-    if (p != .object) return false;
-    const args = p.object.get("arguments") orelse return false;
-    if (args != .object) return false;
-    const v = args.object.get(name) orelse return false;
-    return v == .bool and v.bool;
-}
-
-fn callTool(ctx: *Ctx, app: []const u8, params: ?std.json.Value) ![]const u8 {
-    const name = blk: {
-        const p = params orelse return error.MissingTool;
-        if (p != .object) return error.MissingTool;
-        const n = p.object.get("name") orelse return error.MissingTool;
-        if (n != .string) return error.MissingTool;
-        break :blk n.string;
-    };
-    try main.ensureServer(ctx);
-    if (main.eql(name, "speak")) {
-        const text = argString(params, "text") orelse return "speak needs text";
-        const payload = try std.json.Stringify.valueAlloc(ctx.arena, .{
-            .kind = "message",
-            .text = text,
-            .voice = argString(params, "voice"),
-            .policy = if (argBool(params, "interrupt")) "interrupt" else "queue",
-            .source = .{ .app = app },
-        }, .{ .emit_null_optional_fields = false });
-        const body = try main.request(ctx, .POST, "/v1/speak", payload);
-        const R = struct { job_id: ?[]const u8 = null, chunks: usize = 0, position: usize = 0, dropped: ?[]const u8 = null };
-        const r = std.json.parseFromSliceLeaky(R, ctx.arena, body, .{ .ignore_unknown_fields = true }) catch R{};
-        if (r.dropped) |why| return std.fmt.allocPrint(ctx.arena, "Not spoken: {s}.", .{why});
-        if (r.position == 0) return std.fmt.allocPrint(ctx.arena, "Speaking now ({d} sentences).", .{r.chunks});
-        return std.fmt.allocPrint(ctx.arena, "Queued at position {d} ({d} sentences).", .{ r.position, r.chunks });
-    }
-    if (main.eql(name, "stop")) {
-        _ = try main.request(ctx, .POST, "/v1/player/stop", null);
-        return "Stopped and cleared the queue.";
-    }
-    if (main.eql(name, "list_voices")) {
-        const body = try main.request(ctx, .GET, "/v1/voices", null);
-        const V = struct { name: []const u8 };
-        const L = struct { model: []const u8, voices: []V };
-        const list = try std.json.parseFromSliceLeaky(L, ctx.arena, body, .{ .ignore_unknown_fields = true });
-        var text: std.ArrayList(u8) = .empty;
-        try text.print(ctx.arena, "Voices of {s}:", .{list.model});
-        for (list.voices) |v| try text.print(ctx.arena, " {s}", .{v.name});
-        return text.items;
-    }
-    return std.fmt.allocPrint(ctx.arena, "Unknown tool {s}.", .{name});
-}
-
 // ------------------------------------------------------------------ install
 
 pub const Target = enum { claude, codex, opencode, herdr };
@@ -465,7 +309,7 @@ pub fn status(ctx: *Ctx, target: Target) !bool {
         .codex => blk: {
             const data = readFile(ctx, try codexConfig(ctx)) catch break :blk false;
             const line = codexNotifyLine(data) orelse break :blk false;
-            break :blk std.mem.indexOf(u8, line.text, "\"hook\", \"codex\"") != null;
+            break :blk ourTopHook(line.text) or nestedHookIndex(try tomlItems(ctx.arena, line.text)) != null;
         },
         .opencode => exists(ctx, try std.fs.path.join(ctx.arena, &.{ h, ".config", "opencode", "plugins", "talk-to-me.ts" })),
         .herdr => exists(ctx, try std.fs.path.join(ctx.arena, &.{ h, ".config", "herdr-app", "mods", "talk-to-me", "main.js" })),
@@ -526,17 +370,39 @@ fn claude(ctx: *Ctx, install: bool) !void {
         ".claude-plugin/marketplace.json",
         "claude-code/.claude-plugin/plugin.json",
         "claude-code/hooks/hooks.json",
-        "claude-code/.mcp.json",
     };
     for (files) |f| {
         try copyWithCli(ctx, try std.fs.path.join(ctx.arena, &.{ src, f }), try std.fs.path.join(ctx.arena, &.{ dst, f }), cli);
     }
+    // an MCP server from an older install
+    Io.Dir.cwd().deleteFile(ctx.io, try std.fs.path.join(ctx.arena, &.{ dst, "claude-code", ".mcp.json" })) catch {};
+    try installSkill(ctx, try std.fs.path.join(ctx.arena, &.{ dst, "claude-code", "skills" }), "claude-code");
     _ = try run(ctx, &.{ "claude", "plugin", "marketplace", "remove", "talk-to-me" });
     if (!try run(ctx, &.{ "claude", "plugin", "marketplace", "add", dst }))
         return main.fail(ctx, "claude plugin marketplace add failed (is the claude CLI on PATH?)", .{});
     if (!try run(ctx, &.{ "claude", "plugin", "install", "talk-to-me@talk-to-me" }))
         return main.fail(ctx, "claude plugin install failed", .{});
     try main.out(ctx.io, "Claude Code: plugin installed. Restart open Claude Code sessions to load it.\n");
+}
+
+/// The `talk-to-me` skill (how to run `talktome speak`) in an agent's skills
+/// folder, with the source app and the CLI's full path filled in.
+fn installSkill(ctx: *Ctx, skills_dir: []const u8, app: []const u8) !void {
+    const src = try std.fs.path.join(ctx.arena, &.{ try sourceDir(ctx), "skills", "talk-to-me", "SKILL.md" });
+    var data = try readFile(ctx, src);
+    data = try std.mem.replaceOwned(u8, ctx.arena, data, "__APP__", app);
+    data = try std.mem.replaceOwned(u8, ctx.arena, data, "__TALKTOME__", try cliPath(ctx));
+    try writeFile(ctx, try std.fs.path.join(ctx.arena, &.{ skills_dir, "talk-to-me", "SKILL.md" }), data);
+}
+
+fn removeSkill(ctx: *Ctx, skills_dir: []const u8) void {
+    const dir = std.fs.path.join(ctx.arena, &.{ skills_dir, "talk-to-me" }) catch return;
+    Io.Dir.cwd().deleteTree(ctx.io, dir) catch {};
+}
+
+fn codexSkills(ctx: *Ctx) ![]const u8 {
+    if (ctx.environ.get("CODEX_HOME")) |ch| return std.fs.path.join(ctx.arena, &.{ ch, "skills" });
+    return std.fs.path.join(ctx.arena, &.{ try home(ctx), ".codex", "skills" });
 }
 
 fn codexConfig(ctx: *Ctx) ![]const u8 {
@@ -616,6 +482,49 @@ test "codex notify spanning lines" {
     try std.testing.expect(std.mem.startsWith(u8, data[l.end..], "\n[tui]"));
 }
 
+/// Our hook as the notify program itself: `[".../talktome", "hook", "codex", ...]`.
+fn ourTopHook(line: []const u8) bool {
+    const open = std.mem.indexOfScalar(u8, line, '[') orelse return false;
+    const hook_at = std.mem.indexOf(u8, line, "\"hook\", \"codex\"") orelse return false;
+    // only the program path comes before "hook", "codex"
+    const first_comma = std.mem.indexOfScalarPos(u8, line, open, ',') orelse return false;
+    return hook_at > first_comma and hook_at - first_comma <= 2;
+}
+
+/// Index of a `"--previous-notify"` item whose value (a JSON-encoded argv) is
+/// our hook, as Codex Computer Use writes it when it takes over `notify`.
+fn nestedHookIndex(items: []const []const u8) ?usize {
+    for (items, 0..) |it, k| {
+        if (!main.eql(it, "\"--previous-notify\"") or k + 1 >= items.len) continue;
+        const v = items[k + 1];
+        if (std.mem.indexOf(u8, v, "talktome") != null and std.mem.indexOf(u8, v, "hook") != null and std.mem.indexOf(u8, v, "codex") != null) return k;
+    }
+    return null;
+}
+
+/// `items` without the two at `at` (a flag and its value).
+fn withoutPair(a: std.mem.Allocator, items: []const []const u8, at: ?usize) ![]const []const u8 {
+    const k = at orelse return items;
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.appendSlice(a, items[0..k]);
+    if (k + 2 <= items.len) try out.appendSlice(a, items[k + 2 ..]);
+    return out.items;
+}
+
+test "codex notify wrapped by another program" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sky = "notify = [\"/x/Sky\", \"turn-ended\", \"--previous-notify\", \"[\\\"\\\\/u\\\\/talktome\\\",\\\"hook\\\",\\\"codex\\\"]\"]";
+    try std.testing.expect(!ourTopHook(sky));
+    const items = try tomlItems(a, sky);
+    try std.testing.expectEqual(@as(?usize, 2), nestedHookIndex(items));
+    try std.testing.expectEqual(@as(usize, 2), (try withoutPair(a, items, 2)).len);
+    const twice = "notify = [\"/u/talktome\", \"hook\", \"codex\", \"--chain\", \"/x/Sky\", \"turn-ended\", \"--previous-notify\", \"[\\\"talktome\\\",\\\"hook\\\",\\\"codex\\\"]\"]";
+    try std.testing.expect(ourTopHook(twice));
+    try std.testing.expectEqual(@as(?usize, 6), nestedHookIndex(try tomlItems(a, twice)));
+}
+
 /// The quoted items of a TOML string array, verbatim (with their quotes).
 fn tomlItems(a: std.mem.Allocator, line: []const u8) ![]const []const u8 {
     var items: std.ArrayList([]const u8) = .empty;
@@ -647,26 +556,38 @@ fn codex(ctx: *Ctx, install: bool) !void {
     };
     const cli_json = try std.json.Stringify.valueAlloc(ctx.arena, try cliPath(ctx), .{});
     const line = codexNotifyLine(data);
-    const ours = if (line) |l| std.mem.indexOf(u8, l.text, "\"hook\", \"codex\"") != null else false;
+    const ours = if (line) |l| ourTopHook(l.text) else false;
+    const items: []const []const u8 = if (line) |l| try tomlItems(ctx.arena, l.text) else &.{};
+    // another notify program (Codex Computer Use) may run ours through its
+    // `--previous-notify` argument
+    const nested = nestedHookIndex(items);
+
+    const skills = try codexSkills(ctx);
+    if (install) try installSkill(ctx, skills, "codex") else removeSkill(ctx, skills);
 
     var new_line: ?[]const u8 = null; // null: remove the line
     if (install) {
-        if (ours) return main.out(ctx.io, "Codex: already installed\n");
-        if (line) |l| {
+        if (ours and nested != null) {
+            // installed twice over: ours chains a program that runs ours again
+            new_line = try std.fmt.allocPrint(ctx.arena, "notify = [{s}]", .{try std.mem.join(ctx.arena, ", ", try withoutPair(ctx.arena, items, nested.?))});
+        } else if (ours or nested != null) {
+            return main.out(ctx.io, "Codex: already installed\n");
+        } else if (line != null) {
             // keep the existing notify program by chaining it
-            const old = try tomlItems(ctx.arena, l.text);
-            const joined = try std.mem.join(ctx.arena, ", ", old);
+            const joined = try std.mem.join(ctx.arena, ", ", items);
             new_line = try std.fmt.allocPrint(ctx.arena, "notify = [{s}, \"hook\", \"codex\", \"--chain\", {s}]", .{ cli_json, joined });
         } else {
             new_line = try std.fmt.allocPrint(ctx.arena, "notify = [{s}, \"hook\", \"codex\"]", .{cli_json});
         }
     } else {
-        const l = line orelse return main.out(ctx.io, "Codex: not installed\n");
-        if (!ours) return main.out(ctx.io, "Codex: not installed\n");
-        const items = try tomlItems(ctx.arena, l.text);
-        for (items, 0..) |it, k| {
+        if (line == null or (!ours and nested == null)) return main.out(ctx.io, "Codex: not installed\n");
+        // the other program, without any copy of ours it runs
+        const rest = try withoutPair(ctx.arena, items, nested);
+        if (!ours) {
+            new_line = try std.fmt.allocPrint(ctx.arena, "notify = [{s}]", .{try std.mem.join(ctx.arena, ", ", rest)});
+        } else for (rest, 0..) |it, k| {
             if (main.eql(it, "\"--chain\"")) {
-                new_line = try std.fmt.allocPrint(ctx.arena, "notify = [{s}]", .{try std.mem.join(ctx.arena, ", ", items[k + 1 ..])});
+                new_line = try std.fmt.allocPrint(ctx.arena, "notify = [{s}]", .{try std.mem.join(ctx.arena, ", ", rest[k + 1 ..])});
                 break;
             }
         }
@@ -694,12 +615,15 @@ fn codex(ctx: *Ctx, install: bool) !void {
 
 fn opencode(ctx: *Ctx, install: bool) !void {
     const dst = try std.fs.path.join(ctx.arena, &.{ try home(ctx), ".config", "opencode", "plugins", "talk-to-me.ts" });
+    const skills = try std.fs.path.join(ctx.arena, &.{ try home(ctx), ".config", "opencode", "skills" });
     if (!install) {
         Io.Dir.cwd().deleteFile(ctx.io, dst) catch {};
+        removeSkill(ctx, skills);
         return main.out(ctx.io, "OpenCode: plugin removed\n");
     }
     const src = try std.fs.path.join(ctx.arena, &.{ try sourceDir(ctx), "opencode", "talk-to-me.ts" });
     try copyWithCli(ctx, src, dst, try cliPath(ctx));
+    try installSkill(ctx, skills, "opencode");
     try main.outf(ctx, "OpenCode: plugin installed ({s}). Restart OpenCode to load it.\n", .{dst});
 }
 

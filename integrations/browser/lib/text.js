@@ -454,12 +454,72 @@
     return { chunks: chunks, label: "Last reply" };
   }
 
+  // The page as light markdown for the summarizer: headings stay "## Title",
+  // list items "- item", other blocks become paragraphs. Reading uses the
+  // chunks instead; this only gives the summarizer the page's structure.
+  const OUTLINE_SKIP = new Set(["NAV", "FOOTER", "ASIDE", "FORM", "DIALOG"]);
+
+  function outline(root) {
+    const out = [];
+    let line = "";
+    let prefix = "";
+    function flush() {
+      const t = line.replace(/\s+/g, " ").trim();
+      if (t) out.push(prefix + t);
+      line = "";
+      prefix = "";
+    }
+    function walk(node, listDepth) {
+      if (node.nodeType === 3) {
+        line += node.nodeValue || "";
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName.toUpperCase();
+      if (SKIP_TAGS.has(tag) || OUTLINE_SKIP.has(tag)) return;
+      if (node.getAttribute("aria-hidden") === "true") return;
+      const role = node.getAttribute("role");
+      if (role === "navigation" || role === "contentinfo" || role === "complementary") return;
+      if (!isVisible(node)) return;
+      const h = /^H([1-6])$/.exec(tag);
+      if (h) {
+        flush();
+        out.push("");
+        prefix = "#".repeat(Number(h[1])) + " ";
+        for (let c = node.firstChild; c; c = c.nextSibling) walk(c, listDepth);
+        flush();
+        return;
+      }
+      if (tag === "UL" || tag === "OL") {
+        flush();
+        for (let c = node.firstChild; c; c = c.nextSibling) walk(c, listDepth + 1);
+        flush();
+        return;
+      }
+      if (tag === "LI") {
+        flush();
+        prefix = "  ".repeat(Math.max(0, listDepth - 1)) + "- ";
+        for (let c = node.firstChild; c; c = c.nextSibling) walk(c, listDepth);
+        flush();
+        return;
+      }
+      const block = BLOCK_TAGS.has(tag);
+      if (block) flush();
+      for (let c = node.firstChild; c; c = c.nextSibling) walk(c, listDepth);
+      if (block) flush();
+    }
+    walk(root, 0);
+    flush();
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
   function pageChunks(maxLen) {
     const found = documentRoot();
     const chunks = chunksFromRoot(found.el, maxLen, null);
     if (!chunks.length) return null;
     return {
       chunks: chunks,
+      root: found.el,
       label: found.kind === "document" ? "Document" : found.kind === "panel" ? "Visible panel" : document.title
     };
   }
@@ -471,6 +531,7 @@
     selectionChunks: selectionChunks,
     replyChunks: replyChunks,
     pageChunks: pageChunks,
+    outline: outline,
     documentRoot: documentRoot
   };
 })(typeof self !== "undefined" ? self : this);

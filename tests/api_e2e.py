@@ -123,6 +123,46 @@ try:
         waiter.kill(); finished = False
     check("--wait does not hang after Clear History", finished)
 
+    # --- "End of document." after long reads only
+    st, js, _ = req("PATCH", "/v1/settings", {"end_notice": True, "end_notice_minutes": 1}, token=token)
+    check("end notice settings saved", st == 200 and js["end_notice"] and js["end_notice_minutes"] == 1, js)
+    long_text = " ".join(["This is a sentence of eight words here."] * 25)  # 200 words, over a minute
+    def ends_with_notice(body):
+        st, js, _ = req("POST", "/v1/speak", body, token=token)
+        if not js or "job_id" not in js: return None
+        st, d, _ = req("GET", f"/v1/jobs/{js['job_id']}", token=token)
+        return d["text"].rstrip().endswith("End of document.")
+    check("long read ends with the notice", ends_with_notice({"text": long_text, "source": {"app": "clipboard"}, "policy": "queue"}) is True)
+    check("short read has no notice", ends_with_notice({"text": "Just a few words.", "source": {"app": "clipboard"}, "policy": "queue"}) is False)
+    check("agent reply has no notice", ends_with_notice({"kind": "reply", "text": long_text + " r", "source": {"app": "codex"}, "policy": "queue"}) is False)
+    check("agent message has no notice", ends_with_notice({"kind": "message", "text": long_text + " m", "source": {"app": "claude-code"}, "policy": "queue"}) is False)
+    check("faster speed shortens the estimate", ends_with_notice({"text": long_text + " s", "speed": 2.0, "source": {"app": "clipboard"}, "policy": "queue"}) is False)
+    req("PATCH", "/v1/settings", {"end_notice": False}, token=token)
+    check("turned off: no notice", ends_with_notice({"text": long_text + " o", "source": {"app": "clipboard"}, "policy": "queue"}) is False)
+    req("POST", "/v1/player/stop", {}, token=token)
+
+    # --- `talktome speak`: how agents say something mid-task
+    def spoken(args, stdin=None):
+        p = subprocess.run([BIN, "speak", *args], env=ENV, input=stdin, capture_output=True, text=True, timeout=20)
+        ids = [w for w in p.stdout.split() if w.startswith("j_")]
+        job = None
+        if ids:
+            st, d, _ = req("GET", f"/v1/jobs/{ids[0]}", token=token)
+            job = d if st == 200 else None
+        return p.returncode, p.stdout + p.stderr, job
+    rc, out, job = spoken(["--app", "codex", "notes.md"])
+    check("speak: a file-like word is text", rc == 0 and job is not None and job["text"].strip().rstrip(".") == "notes.md", out)
+    check("speak: --app names the source", job is not None and job["job"]["app"] == "codex", job)
+    rc, out, job = spoken(["--app", "claude-code", "--", "-5 tests", "fail"])
+    check("speak: -- ends options", rc == 0 and job is not None and job["text"].strip().rstrip(".") == "-5 tests fail", out)
+    rc, out, job = spoken(["--app", "opencode", "--interrupt"], stdin="Said from stdin.\n")
+    check("speak: stdin with --interrupt", rc == 0 and job is not None and "Said from stdin." in job["text"], out)
+    rc, out, _ = spoken(["   "])
+    check("speak: empty text fails", rc != 0 and "nothing to say" in out, out)
+    p = subprocess.run([BIN, "mcp", "--app", "claude-code"], env=ENV, input="", capture_output=True, text=True, timeout=20)
+    check("mcp: explains the replacement instead of speaking", p.returncode != 0 and "talktome speak" in p.stderr, p.stderr)
+    req("POST", "/v1/player/stop", {}, token=token)
+
     # --- previews from Settings never reach history
     req("POST", "/v1/speak", {"text": "Hi, this is a preview.", "source": {"app": "preview"}}, token=token)
     req("POST", "/v1/speak", {"text": "Not a preview.", "source": {"app": "cli"}, "policy": "queue"}, token=token)

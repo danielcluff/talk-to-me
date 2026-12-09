@@ -56,8 +56,32 @@ pub const prompt_intro =
     \\
 ;
 
-pub fn buildPrompt(a: std.mem.Allocator, report: []const u8) ![]u8 {
-    return std.mem.concat(a, u8, &.{ prompt_intro, report });
+/// What is being summarized: an agent's report, or a web page.
+pub const Subject = enum { report, article };
+
+pub const article_intro =
+    \\You summarize a web page for someone who will listen to the summary instead of reading the page.
+    \\The page is given as light markdown: lines starting with # are headings, lines starting with - are list items.
+    \\Start with one sentence on what the page is about and its main point.
+    \\If the page has several sections under headings, then summarize each main section in order, one or two sentences each, naming the section in passing (for example "On pricing, ..."). Fold tiny or minor sections into a neighbor rather than skipping the page's structure.
+    \\When a list matters, say what it covers and name its key items in a sentence, instead of reading it item by item.
+    \\With no real sections, write 2 to 4 sentences in total. Stay under 250 words however long the page is.
+    \\Write plain sentences only: no markdown, headings, bullet points, URLs or long quotes. Ignore navigation, ads, cookie notices, sign-up prompts and comments.
+    \\Write it to be read aloud. Don't start with "This article" or "The page", and don't add a greeting.
+    \\
+    \\Page:
+    \\
+;
+
+/// Inputs are capped so a huge page fits the summarizer's context.
+pub const max_input_bytes = 48_000;
+
+pub fn buildPrompt(a: std.mem.Allocator, subject: Subject, text: []const u8) ![]u8 {
+    const intro = switch (subject) {
+        .report => prompt_intro,
+        .article => article_intro,
+    };
+    return std.mem.concat(a, u8, &.{ intro, @import("text/utf8.zig").prefix(text, max_input_bytes) });
 }
 
 pub const Env = struct {
@@ -68,8 +92,8 @@ pub const Env = struct {
 
 /// Summarize `report`. Returns the summary (allocated with `a`), or an error;
 /// the caller falls back to the report's first paragraph.
-pub fn summarize(a: std.mem.Allocator, io: Io, env: Env, cfg: Config, report: []const u8) ![]const u8 {
-    const prompt = try buildPrompt(a, report);
+pub fn summarize(a: std.mem.Allocator, io: Io, env: Env, cfg: Config, subject: Subject, report: []const u8) ![]const u8 {
+    const prompt = try buildPrompt(a, subject, report);
     const raw = switch (cfg.backend) {
         .codex => try runCodex(a, io, env, cfg, prompt),
         .claude => try runCli(a, io, env, cfg, "claude", prompt, true),

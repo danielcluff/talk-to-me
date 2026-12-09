@@ -87,6 +87,8 @@ struct Settings: Codable, Equatable {
     var code_blocks: String = "announce"
     var tables: String = "announce"
     var dedupe_seconds: Int = 30
+    var end_notice: Bool = true
+    var end_notice_minutes: Int = 10
     var sources: [String: SourceSetting] = [:]
     var dictionary: [DictionaryEntry] = []
     var briefing = BriefingSettings()
@@ -103,6 +105,8 @@ struct Settings: Codable, Equatable {
         code_blocks = try c.decodeIfPresent(String.self, forKey: .code_blocks) ?? "announce"
         tables = try c.decodeIfPresent(String.self, forKey: .tables) ?? "announce"
         dedupe_seconds = try c.decodeIfPresent(Int.self, forKey: .dedupe_seconds) ?? 30
+        end_notice = try c.decodeIfPresent(Bool.self, forKey: .end_notice) ?? true
+        end_notice_minutes = try c.decodeIfPresent(Int.self, forKey: .end_notice_minutes) ?? 10
         sources = try c.decodeIfPresent([String: SourceSetting].self, forKey: .sources) ?? [:]
         dictionary = try c.decodeIfPresent([DictionaryEntry].self, forKey: .dictionary) ?? []
         briefing = try c.decodeIfPresent(BriefingSettings.self, forKey: .briefing) ?? BriefingSettings()
@@ -147,11 +151,11 @@ struct Integration: Identifiable {
 
     static let all = [
         Integration(app: "claude-code", target: "claude", name: "Claude Code",
-                    detail: "A plugin speaks each reply when a turn ends and adds a speak tool."),
+                    detail: "A plugin speaks each reply when a turn ends, plus a skill for speaking mid-task."),
         Integration(app: "codex", target: "codex", name: "Codex",
-                    detail: "Uses Codex's notify setting; an existing notify program keeps running."),
+                    detail: "Uses Codex's notify setting (an existing notify program keeps running), plus a skill for speaking mid-task."),
         Integration(app: "opencode", target: "opencode", name: "OpenCode",
-                    detail: "A plugin speaks the reply when a session goes idle."),
+                    detail: "A plugin speaks the reply when a session goes idle, plus a skill for speaking mid-task."),
         Integration(app: "herdr", target: "herdr", name: "herdr",
                     detail: "A status bar with pause and stop; says when other agents finish."),
     ]
@@ -289,7 +293,7 @@ final class TalkCore: ObservableObject {
         }
         switch e.type {
         case "briefing":
-            briefingStatus = e.state == "summarizing" ? "Summarizing a reply…" : nil
+            briefingStatus = e.state == "summarizing" ? "Summarizing…" : nil
             return
         case "ask":
             awaitingAnswer = true

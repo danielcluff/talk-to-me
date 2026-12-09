@@ -193,6 +193,15 @@ struct GeneralPage: View {
                 Text("Skip silently").tag("skip")
                 Text("Read them").tag("read")
             }
+            Toggle("Say \u{201C}End of document\u{201D} after long reads",
+                   isOn: Binding(get: { core.settings.end_notice }, set: { core.update(["end_notice": $0]) }))
+            if core.settings.end_notice {
+                Stepper("Long means \(core.settings.end_notice_minutes) minutes or more",
+                        value: Binding(get: { core.settings.end_notice_minutes }, set: { core.update(["end_notice_minutes": $0]) }),
+                        in: 1...120)
+                Text("For files, selected text, the clipboard and browser pages. Agent replies never get it.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
 
         SectionTitle(text: "App")

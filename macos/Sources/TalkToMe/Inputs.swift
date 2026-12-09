@@ -99,11 +99,27 @@ enum Inputs {
 
     /// Selected text of the focused element via Accessibility, falling back to
     /// a synthetic ⌘C (with the clipboard saved and restored) for apps that
-    /// don't expose AXSelectedText (Electron apps, terminals, some web views).
+    /// don't expose AXSelectedText (terminals, some web views).
+    ///
+    /// Electron apps go the other way round: their Accessibility text is the
+    /// rendered page, and editors such as Obsidian and VS Code render only the
+    /// part of a long document near the screen, so Select All there would read
+    /// a few sections and skip the rest. Their own copy has the whole text.
     static func selectedText() -> String? {
         guard Permissions.accessibilityGranted(prompt: true) else { return nil }
+        if prefersCopy(NSWorkspace.shared.frontmostApplication) {
+            if let text = copySelection(), !text.isEmpty { return text }
+            return axSelectedText()
+        }
         if let text = axSelectedText(), !text.isEmpty { return text }
         return copySelection()
+    }
+
+    /// Apps built on Electron (Obsidian, VS Code, Slack, Notion...).
+    private static func prefersCopy(_ app: NSRunningApplication?) -> Bool {
+        guard let url = app?.bundleURL else { return false }
+        let electron = url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+        return FileManager.default.fileExists(atPath: electron.path)
     }
 
     private static func axSelectedText() -> String? {
@@ -133,8 +149,9 @@ enum Inputs {
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
 
-        // wait up to 300 ms for the app to put the selection on the clipboard
-        let deadline = Date().addingTimeInterval(0.3)
+        // wait for the app to put the selection on the clipboard (a long
+        // document can take an editor a moment)
+        let deadline = Date().addingTimeInterval(0.6)
         while pb.changeCount == before && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }

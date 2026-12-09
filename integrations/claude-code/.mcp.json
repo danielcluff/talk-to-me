@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "talk-to-me": {
-      "command": "talktome",
-      "args": ["mcp", "--app", "claude-code"]
-    }
-  }
-}

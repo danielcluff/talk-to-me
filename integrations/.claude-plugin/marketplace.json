@@ -6,7 +6,7 @@
     {
       "name": "talk-to-me",
       "source": "./claude-code",
-      "description": "Speaks each Claude Code reply aloud with Talk to Me when a turn ends, and adds a speak tool."
+      "description": "Speaks each Claude Code reply aloud with Talk to Me when a turn ends, and adds a skill for saying things mid-task."
     }
   ]
 }

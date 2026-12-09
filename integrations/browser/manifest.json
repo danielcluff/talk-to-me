@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Talk to Me",
-  "version": "0.5.0",
+  "version": "0.6.1",
   "description": "Read a page, a picked element or a selection aloud with the Talk to Me app (local text-to-speech), with the sentence highlighted as it's spoken.",
   "permissions": [
     "storage",

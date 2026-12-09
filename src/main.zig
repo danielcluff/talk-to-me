@@ -36,6 +36,9 @@ pub const usage =
     \\  -w, --wait           block until the job finishes
     \\
     \\Commands:
+    \\  speak [options] [TEXT]  for agents: say TEXT (or stdin) as a message.
+    \\                       Queues behind what is playing (--interrupt to cut
+    \\                       in); TEXT is never read as a file; `--` ends options
     \\  serve [--port N]     run the server in the foreground
     \\  stop                 stop speaking and clear the queue
     \\  pause | resume | toggle
@@ -62,7 +65,6 @@ pub const usage =
     \\  pair approve|deny ID
     \\  pair forget ORIGIN   unpair an extension
     \\  hook claude|codex|opencode   (called by the agents' hooks)
-    \\  mcp [--app NAME]     MCP server on stdio (speak, stop, list_voices)
     \\  help
     \\
 ;
@@ -75,7 +77,7 @@ pub const Ctx = struct {
     environ: *std.process.Environ.Map,
     port: u16,
     token: []const u8 = "",
-    /// the message of the last fail(), for callers that report it elsewhere (MCP)
+    /// the message of the last fail(), for callers that report it elsewhere
     last_error: []const u8 = "",
 };
 
@@ -141,11 +143,13 @@ fn run(init: std.process.Init) !void {
         return out(io, "reading the last full report\n");
     }
     if (eql(cmd, "hook")) return integrations.hook(&ctx, rest);
-    if (eql(cmd, "mcp")) return integrations.mcp(&ctx, rest);
+    if (eql(cmd, "speak")) return speak(&ctx, rest, .message);
+    // an older Claude Code plugin still starts `talktome mcp`: don't speak "mcp"
+    if (eql(cmd, "mcp")) return fail(&ctx, "the MCP server was replaced by `talktome speak`; run `talktome install claude` to update the plugin", .{});
     if (eql(cmd, "install")) return integrations.installCmd(&ctx, rest, true);
     if (eql(cmd, "uninstall")) return integrations.installCmd(&ctx, rest, false);
     if (eql(cmd, "integrations")) return integrations.integrationsCmd(&ctx, rest);
-    return speak(&ctx, args.items);
+    return speak(&ctx, args.items, .read);
 }
 
 pub fn eql(a: []const u8, b: []const u8) bool {
@@ -291,7 +295,12 @@ pub fn ensureServer(ctx: *Ctx) !void {
 
 // ------------------------------------------------------------------ speak
 
-fn speak(ctx: *Ctx, args: []const []const u8) !void {
+/// `.read`: `talktome [TEXT | FILE]`, which interrupts by default.
+/// `.message`: `talktome speak`, what agents run to say something mid-task:
+/// it queues, and its words are always text.
+const SpeakMode = enum { read, message };
+
+fn speak(ctx: *Ctx, args: []const []const u8, mode: SpeakMode) !void {
     var voice: ?[]const u8 = null;
     var speed: ?f32 = null;
     var policy: ?[]const u8 = null;
@@ -301,12 +310,21 @@ fn speak(ctx: *Ctx, args: []const []const u8) !void {
     var plain = false;
     var wait = false;
     var words: std.ArrayList([]const u8) = .empty;
+    const message = mode == .message;
+    if (message) policy = "queue";
 
     var i: usize = 0;
+    var options = true;
     while (i < args.len) : (i += 1) {
         const a = args[i];
         const has_val = i + 1 < args.len;
-        if ((eql(a, "-v") or eql(a, "--voice")) and has_val) {
+        if (!options) {
+            try words.append(ctx.arena, a);
+        } else if (eql(a, "--")) {
+            options = false;
+        } else if (message and eql(a, "--interrupt")) {
+            policy = "interrupt";
+        } else if ((eql(a, "-v") or eql(a, "--voice")) and has_val) {
             i += 1;
             voice = args[i];
         } else if ((eql(a, "-s") or eql(a, "--speed")) and has_val) {
@@ -339,7 +357,7 @@ fn speak(ctx: *Ctx, args: []const []const u8) !void {
     var path: []const u8 = "/v1/speak";
     const source = .{ .app = app, .label = label, .session = session };
 
-    if (words.items.len == 1 and server.formatForPath(words.items[0]) != null) {
+    if (!message and words.items.len == 1 and server.formatForPath(words.items[0]) != null) {
         // a file: the server reads it (it must be .md/.markdown/.txt)
         const abs = Io.Dir.cwd().realPathFileAlloc(ctx.io, words.items[0], ctx.arena) catch
             return fail(ctx, "cannot open {s}", .{words.items[0]});
@@ -368,7 +386,9 @@ fn speak(ctx: *Ctx, args: []const []const u8) !void {
             text = try r.interface.allocRemaining(ctx.arena, .limited(4 << 20));
             default_policy = "queue";
         }
+        if (message and std.mem.trim(u8, text, " \t\r\n").len == 0) return fail(ctx, "nothing to say", .{});
         try std.json.Stringify.value(.{
+            .kind = if (message) "message" else "read",
             .text = text,
             .format = if (plain) "text" else "markdown",
             .voice = voice,

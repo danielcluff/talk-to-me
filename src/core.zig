@@ -78,7 +78,9 @@ pub const Source = struct {
 
 /// What a request is. Only `reply` (an agent's end-of-turn report, sent by
 /// the hooks) can become a briefing; everything else is read as asked.
-pub const Kind = enum { read, reply, message, briefing, report };
+/// `article` is a web page to summarize (the browser's Summarize this tab):
+/// summarized like a reply, whether or not briefings are on.
+pub const Kind = enum { read, reply, message, briefing, report, article };
 
 pub const SpeakRequest = struct {
     kind: Kind = .read,
@@ -129,7 +131,11 @@ const Job = struct {
 
 const BriefTask = struct {
     arena: std.heap.ArenaAllocator,
+    subject: briefing.Subject = .report,
+    /// what the summarizer reads (a page's outline, with headings and lists)
     text: []const u8,
+    /// what "yes" reads, when it differs from `text` (a page's sentence chunks)
+    read: ?[]const u8 = null,
     source: Source,
     voice: ?[]const u8,
     speed: ?f32,
@@ -143,6 +149,8 @@ const Report = struct {
     label: []u8,
     session: []u8,
     text: []u8,
+    /// how to read `text` on "yes": agent reports are markdown, pages plain text
+    format: Format = .markdown,
 };
 
 /// The queue is held after a briefing until the answer or the deadline.
@@ -743,7 +751,7 @@ pub const Core = struct {
             break :blk try dupeSettings(a, self.settings);
         };
 
-        if (req.kind == .reply or req.force_brief) {
+        if (req.kind == .reply or req.kind == .article or req.force_brief) {
             if (try self.maybeBrief(req, s)) {
                 j.arena.deinit();
                 self.gpa.destroy(j);
@@ -796,6 +804,14 @@ pub const Core = struct {
             @memcpy(with[1..], j.chunks);
             j.chunks = with;
         };
+        // a long read ends with a notice, so it's clear nothing was cut off
+        if (wantsEndNotice(req, s, j.chunks)) {
+            const with = try a.alloc(chunker.Chunk, j.chunks.len + 1);
+            @memcpy(with[0..j.chunks.len], j.chunks);
+            with[j.chunks.len - 1].pause_after_ms = @max(with[j.chunks.len - 1].pause_after_ms, 700);
+            with[j.chunks.len] = .{ .text = end_notice_text };
+            j.chunks = with;
+        }
         const source_voice: ?[]const u8 = if (src) |ss| (if (ss.voice.len > 0) ss.voice else null) else null;
         j.audio = try a.alloc(?[]f32, j.chunks.len);
         @memset(j.audio, null);
@@ -879,6 +895,24 @@ pub const Core = struct {
         self.mu.unlock();
         self.ensurePlaying();
         return .{ .queued = .{ .id = id, .chunks = n, .position = position } };
+    }
+
+    pub const end_notice_text = "End of document.";
+
+    /// Kokoro reads about 150 words a minute at 1×.
+    const words_per_minute = 150.0;
+
+    /// Reads only (not agent replies, messages, briefings or reports), not
+    /// previews, not History replays (their text already has the notice), and
+    /// only when the reading is estimated to take end_notice_minutes or more.
+    fn wantsEndNotice(req: SpeakRequest, s: config.Settings, chunks: []const chunker.Chunk) bool {
+        if (!s.end_notice or req.kind != .read or chunks.len == 0) return false;
+        if (std.mem.eql(u8, req.source.app, preview_app) or std.mem.eql(u8, req.source.app, "history")) return false;
+        var words: usize = 0;
+        for (chunks) |ch| words += wordCount(ch.text);
+        const speed: f64 = @floatCast(req.speed orelse s.speed);
+        const minutes = @as(f64, @floatFromInt(words)) / (words_per_minute * @max(speed, 0.25));
+        return minutes >= @as(f64, @floatFromInt(@max(s.end_notice_minutes, 1)));
     }
 
     pub fn removeJob(self: *Core, id: u64) bool {
@@ -1384,12 +1418,17 @@ pub const Core = struct {
 
     /// Hand an agent reply to the summarizer if briefings apply to it.
     fn maybeBrief(self: *Core, req: SpeakRequest, s: config.Settings) !bool {
-        if (!s.briefing.enabled and !req.force_brief) return false;
-        const src = s.sources.map.get(req.source.app);
-        if (src) |ss| if (!ss.enabled or !ss.brief) return false;
+        // a page summary was asked for directly: no briefing switches apply
+        const article = req.kind == .article;
+        if (!article) {
+            if (!s.briefing.enabled and !req.force_brief) return false;
+            const src = s.sources.map.get(req.source.app);
+            if (src) |ss| if (!ss.enabled or !ss.brief) return false;
+        }
         const text = req.text orelse (if (req.chunks) |pre| try std.mem.join(self.gpa, " ", pre) else return false);
         defer if (req.text == null) self.gpa.free(text);
-        if (!req.force_brief and wordCount(text) < s.briefing.min_words) return false;
+        if (!article and !req.force_brief and wordCount(text) < s.briefing.min_words) return false;
+        if (article and wordCount(text) == 0) return false;
 
         const t = try self.gpa.create(BriefTask);
         t.arena = .init(self.gpa);
@@ -1399,6 +1438,11 @@ pub const Core = struct {
         t.voice = if (req.voice) |v| try a.dupe(u8, v) else null;
         t.speed = req.speed;
         t.policy = if (req.policy == .interrupt) .interrupt else if (req.policy == .replace) .replace else .queue;
+        t.subject = if (article) .article else .report;
+        // a page sends its outline as text and its readable chunks alongside
+        if (article and req.text != null) if (req.chunks) |pre| {
+            t.read = try std.mem.join(a, " ", pre);
+        };
 
         self.mu.lock();
         defer self.mu.unlock();
@@ -1465,17 +1509,24 @@ pub const Core = struct {
         self.preloadRecognizer();
         const started = monoMs();
         var ok = true;
-        const summary = (if (cfg.backend == .local) self.summarizeLocal(a, cfg.model, t.text) else briefing.summarize(a, self.io, env, cfg, t.text)) catch |err| blk: {
+        const summary = (if (cfg.backend == .local) self.summarizeLocal(a, cfg.model, t.subject, t.text) else briefing.summarize(a, self.io, env, cfg, t.subject, t.text)) catch |err| blk: {
             log.warn("briefing with {t} failed ({t}); reading the first paragraph instead", .{ cfg.backend, err });
             ok = false;
-            break :blk briefing.firstParagraph(t.text);
+            break :blk briefing.firstParagraph(t.read orelse t.text);
         };
         log.info("briefing ready in {d} ms ({t})", .{ monoMs() - started, cfg.backend });
         const who = config.sourceName(t.source.app);
-        const spoken = (if (t.source.label.len > 0)
-            std.fmt.allocPrint(a, "{s}, in {s}. {s} Want the full report?", .{ who, t.source.label, summary })
-        else
-            std.fmt.allocPrint(a, "{s}. {s} Want the full report?", .{ who, summary })) catch return;
+        const spoken = (switch (t.subject) {
+            // the label is the page title
+            .article => if (t.source.label.len > 0)
+                std.fmt.allocPrint(a, "{s}. {s} Want me to read the whole page?", .{ t.source.label, summary })
+            else
+                std.fmt.allocPrint(a, "{s} Want me to read the whole page?", .{summary}),
+            .report => if (t.source.label.len > 0)
+                std.fmt.allocPrint(a, "{s}, in {s}. {s} Want the full report?", .{ who, t.source.label, summary })
+            else
+                std.fmt.allocPrint(a, "{s}. {s} Want the full report?", .{ who, summary }),
+        }) catch return;
 
         const result = self.speak(.{
             .kind = .briefing,
@@ -1499,7 +1550,9 @@ pub const Core = struct {
             .app = self.gpa.dupe(u8, t.source.app) catch return,
             .label = self.gpa.dupe(u8, t.source.label) catch return,
             .session = self.gpa.dupe(u8, t.source.session) catch return,
-            .text = self.gpa.dupe(u8, t.text) catch return,
+            .text = self.gpa.dupe(u8, t.read orelse t.text) catch return,
+            // page text arrives as sentences joined by spaces, not markdown
+            .format = if (t.subject == .article) .text else .markdown,
         };
         self.mu.lock();
         // keep a few: briefings can queue up behind each other
@@ -1517,7 +1570,7 @@ pub const Core = struct {
     }
 
     /// Summarize with a downloaded summary model, in-process (brief thread).
-    fn summarizeLocal(self: *Core, a: std.mem.Allocator, id: []const u8, report: []const u8) ![]const u8 {
+    fn summarizeLocal(self: *Core, a: std.mem.Allocator, id: []const u8, subject: briefing.Subject, report: []const u8) ![]const u8 {
         const m = self.catalog.find(id) orelse return error.UnknownSummaryModel;
         if (m.kind != .summary) return error.NotASummaryModel;
         const lp = try models.localPaths(a, self.paths.models, m.*);
@@ -1536,12 +1589,14 @@ pub const Core = struct {
         }
         self.llm_last_ms = monoMs();
         // keep the prompt well inside small models' context windows
-        const trimmed = report[0..@min(report.len, 24_000)];
-        const prompt = try briefing.buildPrompt(a, trimmed);
+        const trimmed = utf8.prefix(report, 24_000);
+        const prompt = try briefing.buildPrompt(a, subject, trimmed);
         const promptZ = try a.dupeSentinel(u8, prompt, 0);
         const out = try a.alloc(u8, 4096);
         var err: [256]u8 = @splat(0);
-        const n = c.te_llm_generate(self.llm.?, promptZ.ptr, 160, out.ptr, out.len, &err, err.len);
+        // a page summary can go section by section, so it gets more room
+        const max_tokens: i32 = if (subject == .article) 400 else 160;
+        const n = c.te_llm_generate(self.llm.?, promptZ.ptr, max_tokens, out.ptr, out.len, &err, err.len);
         if (n < 0) {
             log.err("summary model: {s}", .{std.mem.sliceTo(&err, 0)});
             return error.SummaryFailed;
@@ -1711,6 +1766,7 @@ pub const Core = struct {
                     .label = try self.gpa.dupe(u8, r.label),
                     .session = try self.gpa.dupe(u8, r.session),
                     .text = try self.gpa.dupe(u8, r.text),
+                    .format = r.format,
                 };
             };
             if (report == null) {
@@ -1729,6 +1785,7 @@ pub const Core = struct {
             .kind = .report,
             .no_announce = true,
             .text = r.text,
+            .format = r.format,
             .source = .{ .app = r.app, .label = r.label, .session = r.session },
             .policy = .interrupt,
         });
@@ -1749,6 +1806,7 @@ pub const Core = struct {
                 .label = try self.gpa.dupe(u8, r.label),
                 .session = try self.gpa.dupe(u8, r.session),
                 .text = try self.gpa.dupe(u8, r.text),
+                .format = r.format,
             };
             if (self.hold != null) self.endHold("yes");
         }
@@ -1758,6 +1816,7 @@ pub const Core = struct {
             .kind = .report,
             .no_announce = true,
             .text = r.text,
+            .format = r.format,
             .source = .{ .app = r.app, .label = r.label, .session = r.session },
             .policy = .interrupt,
         });

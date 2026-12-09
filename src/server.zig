@@ -773,6 +773,8 @@ const SettingsPatch = struct {
     code_blocks: ?@import("text/markdown.zig").CodeBlocks = null,
     tables: ?@import("text/markdown.zig").Tables = null,
     dedupe_seconds: ?u32 = null,
+    end_notice: ?bool = null,
+    end_notice_minutes: ?u32 = null,
     /// replaces the whole list
     dictionary: ?[]const config.DictionaryEntry = null,
     briefing: ?BriefingPatch = null,
@@ -822,6 +824,8 @@ fn patchSettings(s: *Server, req: *Exchange, a: std.mem.Allocator) !void {
     if (patch.code_blocks) |v| settings.code_blocks = v;
     if (patch.tables) |v| settings.tables = v;
     if (patch.dedupe_seconds) |v| settings.dedupe_seconds = v;
+    if (patch.end_notice) |v| settings.end_notice = v;
+    if (patch.end_notice_minutes) |v| settings.end_notice_minutes = std.math.clamp(v, 1, 240);
     if (patch.dictionary) |d| settings.dictionary = d;
     if (patch.briefing) |b| {
         var cur = &settings.briefing;

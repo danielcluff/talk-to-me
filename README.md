@@ -10,6 +10,8 @@ replies to that service (a local summary model keeps them on the Mac).
 Status: Phase 2 (menu bar app, Settings with Models and Voices). Phase 3
 (Services, hotkeys) is next. See [docs/PLAN.md](docs/PLAN.md).
 
+The [iOS reader plan](docs/IOS_PLAN.md) covers sharing, ebooks, and locked-screen playback on iPhone 12.
+
 ## Build
 
 Requirements: Apple Silicon, macOS 14+, Zig 0.17.0, CMake, Ninja, Xcode 26.3
@@ -43,6 +45,20 @@ models).
 
 When the app is installed, the CLI launches it and talks to its server instead
 of starting its own.
+
+## Agents
+
+`talktome install claude|codex|opencode|herdr` sets up an agent. Each one
+reads its final reply aloud through a hook, and gets a `talk-to-me` skill for
+saying something in the middle of a task:
+
+```sh
+talktome speak --app codex "I need you to pick a port."   # queued, as a message
+talktome speak --interrupt "The build broke."              # cut in now
+```
+
+`talktome speak` never treats its text as a file name, queues by default, and
+reads stdin when given no text. Any program that can run a command can use it.
 
 ## API
 

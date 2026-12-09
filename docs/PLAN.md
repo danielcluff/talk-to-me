@@ -703,10 +703,12 @@ Built:
     previous notify program with the same payload.
   - **OpenCode:** a plugin on `session.idle` that skips sub-agent sessions and
     pipes the last assistant text in.
-- **`talktome mcp [--app NAME]`:** a stdio MCP server with the tools `speak`
-  (with `interrupt` and `voice`), `stop` and `list_voices`. It replaces the
-  planned HTTP `/mcp`, so the token stays out of agent configs. The Claude Code
-  plugin declares it.
+- **`talktome speak [--app NAME] [--interrupt] [--voice V] TEXT`:** how agents
+  say something mid-task (kind `message`, queued by default). It replaced the
+  stdio MCP server (`talktome mcp`): a skill costs an agent one line of context
+  until used, needs no process per session, and works for every agent that can
+  run a command. `talktome install` puts the `talk-to-me` skill in the Claude
+  Code plugin, `$CODEX_HOME/skills` and `~/.config/opencode/skills`.
 - **`talktome install|uninstall claude|codex|opencode|herdr`** and
   **`talktome integrations [--json]`**:
   - **Claude:** copies the marketplace into the support dir with an absolute

@@ -345,6 +345,9 @@
     for (const el of document.querySelectorAll("main,article,section,div")) {
       const len = textLen(el);
       if (len < 400) continue;
+      // innerText of a hidden element is its whole textContent: a collapsed
+      // section can look like the biggest block yet outline to nothing.
+      if (!isVisible(el)) continue;
       const score = len * (1 - linkDensity(el));
       if (score > bestScore) {
         bestScore = score;

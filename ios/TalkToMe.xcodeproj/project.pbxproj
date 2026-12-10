@@ -1,0 +1,456 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7C2D0000000000000000001C /* TalkToMeShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7C2D00000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		7C2D0000000000000000001D = {isa = PBXContainerItemProxy; containerPortal = 7C2D0000000000000000001F; proxyType = 1; remoteGlobalIDString = 7C2D00000000000000000013; remoteInfo = TalkToMeShare; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7C2D00000000000000000018 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				7C2D0000000000000000001C,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		7C2D00000000000000000001 /* TalkToMe.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TalkToMe.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C2D00000000000000000002 /* TalkToMeShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TalkToMeShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C2D00000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = TalkToMeSupport/Info.plist; sourceTree = "<group>"; };
+		7C2D00000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Share-Info.plist"; path = "TalkToMeSupport/Share-Info.plist"; sourceTree = "<group>"; };
+		7C2D00000000000000000009 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = TalkToMe.entitlements; path = TalkToMeSupport/TalkToMe.entitlements; sourceTree = "<group>"; };
+		7C2D0000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = Bridging.h; path = Support/Bridging.h; sourceTree = "<group>"; };
+		7C2D0000000000000000000B = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "bundle-resources.sh"; path = "bundle-resources.sh"; sourceTree = "<group>"; };
+		7C2D0000000000000000000C = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "bundle-preprocess.sh"; path = "bundle-preprocess.sh"; sourceTree = "<group>"; };
+		7C2D0000000000000000000D = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "build-engine.sh"; path = "build-engine.sh"; sourceTree = "<group>"; };
+		7C2D0000000000000000000E = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "preprocess-tail.js"; path = "preprocess-tail.js"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		7C2D00000000000000000003 /* TalkToMe */ = {isa = PBXFileSystemSynchronizedRootGroup; path = TalkToMe; sourceTree = "<group>"; };
+		7C2D00000000000000000004 /* Core */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Core; sourceTree = "<group>"; };
+		7C2D00000000000000000005 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+		7C2D00000000000000000006 /* ShareExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ShareExtension; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7C2D00000000000000000015 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C2D0000000000000000001A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		7C2D0000000000000000000F = {
+			isa = PBXGroup;
+			children = (
+				7C2D00000000000000000003,
+				7C2D00000000000000000006,
+				7C2D00000000000000000005,
+				7C2D00000000000000000004,
+				7C2D00000000000000000010,
+				7C2D00000000000000000011,
+			);
+			sourceTree = "<group>";
+		};
+		7C2D00000000000000000010 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				7C2D00000000000000000007,
+				7C2D00000000000000000008,
+				7C2D00000000000000000009,
+				7C2D0000000000000000000A,
+				7C2D0000000000000000000E,
+				7C2D0000000000000000000B,
+				7C2D0000000000000000000C,
+				7C2D0000000000000000000D,
+			);
+			name = Support;
+			sourceTree = "<group>";
+		};
+		7C2D00000000000000000011 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7C2D00000000000000000001,
+				7C2D00000000000000000002,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7C2D00000000000000000012 /* TalkToMe */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7C2D00000000000000000027;
+			buildPhases = (
+				7C2D00000000000000000014,
+				7C2D00000000000000000015,
+				7C2D00000000000000000016,
+				7C2D00000000000000000017,
+				7C2D00000000000000000018,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7C2D0000000000000000001E,
+			);
+			fileSystemSynchronizedGroups = (
+				7C2D00000000000000000003,
+				7C2D00000000000000000004,
+				7C2D00000000000000000005,
+			);
+			name = TalkToMe;
+			productName = TalkToMe;
+			productReference = 7C2D00000000000000000001;
+			productType = "com.apple.product-type.application";
+		};
+		7C2D00000000000000000013 /* TalkToMeShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7C2D00000000000000000028;
+			buildPhases = (
+				7C2D00000000000000000019,
+				7C2D0000000000000000001A,
+				7C2D0000000000000000001B,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7C2D00000000000000000006,
+				7C2D00000000000000000005,
+			);
+			name = TalkToMeShare;
+			productName = TalkToMeShare;
+			productReference = 7C2D00000000000000000002;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7C2D0000000000000000001F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2620;
+				LastUpgradeCheck = 2620;
+				TargetAttributes = {
+					7C2D00000000000000000012 = {
+						CreatedOnToolsVersion = 26.2;
+					};
+					7C2D00000000000000000013 = {
+						CreatedOnToolsVersion = 26.2;
+					};
+				};
+			};
+			buildConfigurationList = 7C2D00000000000000000026;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 7C2D0000000000000000000F;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7C2D00000000000000000011;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7C2D00000000000000000012,
+				7C2D00000000000000000013,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		7C2D00000000000000000016 /* Bundle engine and model */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle engine and model";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/bundle-resources.sh\"\n";
+		};
+		7C2D00000000000000000017 /* Bundle page reader */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle page reader";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/bundle-preprocess.sh\"\n";
+		};
+		7C2D0000000000000000001B /* Bundle page reader */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle page reader";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/bundle-preprocess.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7C2D00000000000000000014 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C2D00000000000000000019 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7C2D0000000000000000001E = {isa = PBXTargetDependency; target = 7C2D00000000000000000013; targetProxy = 7C2D0000000000000000001D; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		7C2D00000000000000000020 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7C2D00000000000000000021 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		7C2D00000000000000000022 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TalkToMeSupport/TalkToMe.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../engine";
+				INFOPLIST_FILE = TalkToMeSupport/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../.build/engine-ios-device";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../.build/engine-ios-sim";
+				OTHER_LDFLAGS = (
+					"-ltalk_engine_all",
+					"-lc++",
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					Accelerate,
+					"-framework",
+					AudioToolbox,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = Support/Bridging.h;
+			};
+			name = Debug;
+		};
+		7C2D00000000000000000023 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TalkToMeSupport/TalkToMe.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../engine";
+				INFOPLIST_FILE = TalkToMeSupport/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../.build/engine-ios-device";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../.build/engine-ios-sim";
+				OTHER_LDFLAGS = (
+					"-ltalk_engine_all",
+					"-lc++",
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					Accelerate,
+					"-framework",
+					AudioToolbox,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = Support/Bridging.h;
+			};
+			name = Release;
+		};
+		7C2D00000000000000000024 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TalkToMeSupport/TalkToMe.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "TalkToMeSupport/Share-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.app.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		7C2D00000000000000000025 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TalkToMeSupport/TalkToMe.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "TalkToMeSupport/Share-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.app.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7C2D00000000000000000026 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7C2D00000000000000000020 /* Debug */,
+				7C2D00000000000000000021 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7C2D00000000000000000027 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7C2D00000000000000000022 /* Debug */,
+				7C2D00000000000000000023 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7C2D00000000000000000028 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7C2D00000000000000000024 /* Debug */,
+				7C2D00000000000000000025 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 7C2D0000000000000000001F;
+}

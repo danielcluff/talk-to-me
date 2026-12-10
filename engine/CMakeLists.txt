@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.21)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "" FORCE)
+# macOS by default. iOS: -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos|iphonesimulator
+# (see ios/build-engine.sh); the deployment target then comes from the caller.
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "" FORCE)
+endif()
 project(talk_engine C CXX)
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(GGML_METAL_TARGET_OS "ios" CACHE STRING "" FORCE)
+endif()
 
 # Built by `zig build` (see build.zig). Produces one static archive,
 # libtalk_engine_all.a, that bundles the shim with llama.cpp, libmtmd and ggml

@@ -1,0 +1,346 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXFileReference section */
+		7A1B00000000000000000001 /* TalkBench.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TalkBench.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A1B00000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		7A1B00000000000000000012 /* Bridging.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Bridging.h; sourceTree = "<group>"; };
+		7A1B00000000000000000013 /* bundle-resources.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "bundle-resources.sh"; sourceTree = "<group>"; };
+		7A1B00000000000000000014 /* build-engine.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-engine.sh"; sourceTree = "<group>"; };
+		7A1B00000000000000000020 /* TalkBenchTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TalkBenchTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		7A1B00000000000000000002 /* TalkBench */ = {isa = PBXFileSystemSynchronizedRootGroup; path = TalkBench; sourceTree = "<group>"; };
+		7A1B00000000000000000021 /* TalkBenchTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = TalkBenchTests; sourceTree = "<group>"; };
+		7A1B00000000000000000030 /* Core */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Core; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7A1B00000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		7A1B00000000000000000004 = {
+			isa = PBXGroup;
+			children = (
+				7A1B00000000000000000002 /* TalkBench */,
+				7A1B00000000000000000030 /* Core */,
+				7A1B00000000000000000005 /* Support */,
+				7A1B00000000000000000021 /* TalkBenchTests */,
+				7A1B00000000000000000013 /* bundle-resources.sh */,
+				7A1B00000000000000000014 /* build-engine.sh */,
+				7A1B00000000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7A1B00000000000000000005 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				7A1B00000000000000000011 /* Info.plist */,
+				7A1B00000000000000000012 /* Bridging.h */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		7A1B00000000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7A1B00000000000000000001 /* TalkBench.app */,
+				7A1B00000000000000000020 /* TalkBenchTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7A1B00000000000000000007 /* TalkBench */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A1B00000000000000000008 /* Build configuration list for PBXNativeTarget "TalkBench" */;
+			buildPhases = (
+				7A1B00000000000000000009 /* Sources */,
+				7A1B00000000000000000003 /* Frameworks */,
+				7A1B0000000000000000000A /* Bundle engine and model */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A1B00000000000000000002 /* TalkBench */,
+				7A1B00000000000000000030 /* Core */,
+			);
+			name = TalkBench;
+			productName = TalkBench;
+			productReference = 7A1B00000000000000000001 /* TalkBench.app */;
+			productType = "com.apple.product-type.application";
+		};
+		7A1B00000000000000000023 /* TalkBenchTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A1B00000000000000000024 /* Test configurations */;
+			buildPhases = (7A1B00000000000000000022 /* Test sources */,);
+			dependencies = (7A1B00000000000000000025 /* Host app */,);
+			fileSystemSynchronizedGroups = (7A1B00000000000000000021 /* TalkBenchTests */,);
+			name = TalkBenchTests;
+			productReference = 7A1B00000000000000000020 /* TalkBenchTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7A1B0000000000000000000B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2620;
+				LastUpgradeCheck = 2620;
+				TargetAttributes = {
+					7A1B00000000000000000007 = {
+						CreatedOnToolsVersion = 26.2;
+					};
+				};
+			};
+			buildConfigurationList = 7A1B0000000000000000000C /* Build configuration list for PBXProject "TalkBench" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 7A1B00000000000000000004;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7A1B00000000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7A1B00000000000000000007 /* TalkBench */,
+				7A1B00000000000000000023 /* TalkBenchTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		7A1B0000000000000000000A /* Bundle engine and model */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle engine and model";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/bundle-resources.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7A1B00000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7A1B00000000000000000022 /* Test sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		7A1B00000000000000000026 /* App proxy */ = {isa = PBXContainerItemProxy; containerPortal = 7A1B0000000000000000000B; proxyType = 1; remoteGlobalIDString = 7A1B00000000000000000007; remoteInfo = TalkBench; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		7A1B00000000000000000025 /* Host app */ = {isa = PBXTargetDependency; target = 7A1B00000000000000000007; targetProxy = 7A1B00000000000000000026; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		7A1B0000000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		7A1B0000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		7A1B0000000000000000000F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				DEVELOPMENT_TEAM = "";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../engine";
+				INFOPLIST_FILE = Support/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../.build/engine-ios-device";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../.build/engine-ios-sim";
+				MARKETING_VERSION = 0.1;
+				OTHER_LDFLAGS = (
+					"-ltalk_engine_all",
+					"-lc++",
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					Accelerate,
+					"-framework",
+					AudioToolbox,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.bench;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = Support/Bridging.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7A1B00000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				DEVELOPMENT_TEAM = "";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../engine";
+				INFOPLIST_FILE = Support/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../.build/engine-ios-device";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../.build/engine-ios-sim";
+				MARKETING_VERSION = 0.1;
+				OTHER_LDFLAGS = (
+					"-ltalk_engine_all",
+					"-lc++",
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					Accelerate,
+					"-framework",
+					AudioToolbox,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.bench;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = Support/Bridging.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		7A1B00000000000000000027 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../engine";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.bench.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TalkBench.app/TalkBench";
+			};
+			name = Debug;
+		};
+		7A1B00000000000000000028 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../engine";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.talktome.bench.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TalkBench.app/TalkBench";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7A1B00000000000000000008 /* Build configuration list for PBXNativeTarget "TalkBench" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A1B0000000000000000000F /* Debug */,
+				7A1B00000000000000000010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A1B0000000000000000000C /* Build configuration list for PBXProject "TalkBench" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A1B0000000000000000000D /* Debug */,
+				7A1B0000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A1B00000000000000000024 /* Test configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (7A1B00000000000000000027 /* Debug */, 7A1B00000000000000000028 /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 7A1B0000000000000000000B /* Project object */;
+}

@@ -1,0 +1,245 @@
+{
+  "original": {
+    "path": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeOriginal.app",
+    "samples": [
+      {
+        "label": "original",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeOriginal.app",
+        "pid": 8496,
+        "launch_s": 0.6330737909884192,
+        "window_seen": true,
+        "reopened": false,
+        "windows": "Talk to Me, 860, 600",
+        "phys_kb": 34657,
+        "peak_phys_kb": 35425,
+        "resident_kb": 105472,
+        "rss_kb": 105472,
+        "threads": 14,
+        "cpu_ns": 6355914,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      },
+      {
+        "label": "original",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeOriginal.app",
+        "pid": 8505,
+        "launch_s": 0.5609739159699529,
+        "window_seen": true,
+        "reopened": false,
+        "windows": "Talk to Me, 860, 600",
+        "phys_kb": 34273,
+        "peak_phys_kb": 34881,
+        "resident_kb": 105264,
+        "rss_kb": 105264,
+        "threads": 14,
+        "cpu_ns": 6096194,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      },
+      {
+        "label": "original",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeOriginal.app",
+        "pid": 8514,
+        "launch_s": 0.5603870000340976,
+        "window_seen": true,
+        "reopened": false,
+        "windows": "Talk to Me, 860, 600",
+        "phys_kb": 35153,
+        "peak_phys_kb": 35793,
+        "resident_kb": 105728,
+        "rss_kb": 105728,
+        "threads": 14,
+        "cpu_ns": 6202989,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      }
+    ],
+    "median": {
+      "phys_kb": 34657,
+      "peak_phys_kb": 35425,
+      "resident_kb": 105472,
+      "rss_kb": 105472,
+      "threads": 14
+    }
+  },
+  "optimized": {
+    "path": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+    "samples": [
+      {
+        "label": "optimized",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+        "pid": 8607,
+        "launch_s": 0.5891170830000192,
+        "window_seen": true,
+        "reopened": false,
+        "windows": "Talk to Me, 860, 600",
+        "phys_kb": 33777,
+        "peak_phys_kb": 34737,
+        "resident_kb": 104768,
+        "rss_kb": 104768,
+        "threads": 14,
+        "cpu_ns": 5988020,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      },
+      {
+        "label": "optimized",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+        "pid": 8616,
+        "launch_s": 0.5483285000082105,
+        "window_seen": true,
+        "reopened": false,
+        "windows": "Talk to Me, 860, 600",
+        "phys_kb": 34033,
+        "peak_phys_kb": 34513,
+        "resident_kb": 105088,
+        "rss_kb": 103584,
+        "threads": 14,
+        "cpu_ns": 6052667,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      },
+      {
+        "label": "optimized",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+        "pid": 8626,
+        "launch_s": 0.5198952909559011,
+        "window_seen": true,
+        "reopened": false,
+        "windows": "Talk to Me, 860, 600",
+        "phys_kb": 34561,
+        "peak_phys_kb": 35313,
+        "resident_kb": 105552,
+        "rss_kb": 105552,
+        "threads": 14,
+        "cpu_ns": 5744376,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      }
+    ],
+    "median": {
+      "phys_kb": 34033,
+      "peak_phys_kb": 34737,
+      "resident_kb": 105088,
+      "rss_kb": 104768,
+      "threads": 14
+    }
+  },
+  "blood": {
+    "path": "/Users/daniel/dev/talk-to-me/zig-out/TalkToMe.app",
+    "samples": [
+      {
+        "label": "blood",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/TalkToMe.app",
+        "pid": 8641,
+        "launch_s": 3.7303846659488045,
+        "window_seen": true,
+        "reopened": true,
+        "windows": "Talk to Me, 1040, 720",
+        "phys_kb": 62017,
+        "peak_phys_kb": 142417,
+        "resident_kb": 76160,
+        "rss_kb": 76160,
+        "threads": 10,
+        "cpu_ns": 3882363,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      },
+      {
+        "label": "blood",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/TalkToMe.app",
+        "pid": 8665,
+        "launch_s": 3.726018374960404,
+        "window_seen": true,
+        "reopened": true,
+        "windows": "Talk to Me, 1040, 720",
+        "phys_kb": 62257,
+        "peak_phys_kb": 142785,
+        "resident_kb": 87152,
+        "rss_kb": 87152,
+        "threads": 11,
+        "cpu_ns": 3652953,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      },
+      {
+        "label": "blood",
+        "app": "/Users/daniel/dev/talk-to-me/zig-out/TalkToMe.app",
+        "pid": 8692,
+        "launch_s": 3.7576848340104334,
+        "window_seen": true,
+        "reopened": true,
+        "windows": "Talk to Me, 1040, 720",
+        "phys_kb": 62833,
+        "peak_phys_kb": 143345,
+        "resident_kb": 87472,
+        "rss_kb": 87472,
+        "threads": 10,
+        "cpu_ns": 4378448,
+        "health": {
+          "ok": true,
+          "version": "0.1.0",
+          "model": "kokoro",
+          "model_state": "unloaded",
+          "queued": 0,
+          "state": "idle"
+        }
+      }
+    ],
+    "median": {
+      "phys_kb": 62257,
+      "peak_phys_kb": 142785,
+      "resident_kb": 87152,
+      "rss_kb": 87152,
+      "threads": 10
+    }
+  }
+}

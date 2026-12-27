@@ -209,6 +209,35 @@ physical footprint plus `ps` RSS.
   26.2–27.5 MB peak** — consistent across M1 and M4. The old window-open
   numbers are preserved in `previous_hot_run` for context.
 
+### UI displayed, model unloaded (apples-to-apples window comparison)
+
+Both apps displayed their main UI with **no model loaded** (`model_state:
+unloaded`). Swift's first-run Settings window opens automatically at 860×600;
+Blood's main window was opened from the tray at 1040×720. 3 launches per app:
+
+| Metric | Original Swift | Optimized Swift | Blood |
+| --- | ---: | ---: | ---: |
+| **M4** idle physical footprint | 33.8 MB | 33.2 MB | **60.8 MB** |
+| **M4** startup/render peak | 34.6 MB | 33.9 MB | **139.4 MB** |
+| **M4** RSS (`ps`) | 103.0 MB | 102.3 MB | 85.1 MB |
+| **M1** idle physical footprint | 35.3 MB | 35.4 MB | **72.7 MB** |
+| **M1** startup/render peak | 35.4 MB | 35.6 MB | **84.7 MB** |
+| **M1** RSS (`ps`) | 102.5 MB | 102.8 MB | 97.6 MB |
+| Idle threads (M4 / M1) | 14 / 10 | 14 / 10 | 10–11 / 11 |
+
+- With both UIs displayed and no model, Blood costs **+27.6 MB idle on M4
+  (+83%) and +37.3 MB on M1 (+105%)** in physical footprint versus optimized
+  Swift. Its render peak is higher still (+105.5 MB on M4, +49.1 MB on M1):
+  Blood's UI is a larger 1040×720 native Metal surface (Swift Settings is
+  860×600), and M4’s Metal render path shows a large transient peak.
+- This is consistent with the hidden-start result: the menu-bar-only shell
+  already accounts for +8–9 MB; rendering Blood's main window adds roughly
+  35 MB (M4) / 46 MB (M1) idle and a larger transient. RSS looks lower for
+  Blood only because `ps` RSS does not track physical footprint the same way;
+  physical footprint is the fairer comparison.
+- Raw data: `bench/results/threeway/ui_open_M4.json`,
+  `bench/results/threeway/ui_open_M1.json`.
+
 ### Packaging, binary and linking (M4 build artifacts)
 
 | Metric | Original Swift | Optimized Swift | Optimized Blood |

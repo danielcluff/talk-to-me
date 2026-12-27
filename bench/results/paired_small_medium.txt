@@ -1,0 +1,18 @@
+--- zig small+medium runs=3
+pipeline: kokoro  sample_rate: 24000  channels: 1  voice: (default)  speed: 1.00
+load: 1.074s  warmup: 0.613s  peak_rss: 401 MB
+
+doc           words   chars blocks chunks    pipe_us   synth_ms   first_ms   audio_s    x_rt prompt_ms  gen_ms  voc_ms  rss_mb
+small.md         43     230      2      4      234.6     8315.9      930.0    15.325    1.84    103.0     0.1  8232.2     401
+medium.md       154     893      3     13       19.3    30763.5     1004.6    58.475    1.90    403.5     0.2 30360.3     401
+--- blood small+medium runs=3
+pipeline: kokoro  sample_rate: 24000  channels: 1  voice: af_heart  speed: 1.00
+load: 1081ms  warmup: 591ms  peak_rss: 461 MB
+
+doc          words   chars blocks chunks   pipe_us  synth_ms  first_ms   audio_ms   x_rt  prompt_ms   gen_ms   voc_ms  rss_mb
+small.md  43  230  2  4  10  8105  851  15325  1.89  105  0  7996  471
+small.md  43  230  2  4  10  8037  905  15325  1.90  92  0  7941  471
+small.md  43  230  2  4  10  8051  923  15325  1.90  92  0  7957  471
+medium.md  154  893  3  13  12  30849  972  58475  1.89  371  0  30467  471
+medium.md  154  893  3  13  12  33670  972  58475  1.73  376  0  33282  471
+medium.md  154  893  3  13  12  30462  1005  58475  1.91  439  0  30012  471

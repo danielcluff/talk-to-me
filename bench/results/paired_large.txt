@@ -1,0 +1,12 @@
+--- zig large runs=1
+pipeline: kokoro  sample_rate: 24000  channels: 1  voice: (default)  speed: 1.00
+load: 0.841s  warmup: 1.381s  peak_rss: 449 MB
+
+doc           words   chars blocks chunks    pipe_us   synth_ms   first_ms   audio_s    x_rt prompt_ms  gen_ms  voc_ms  rss_mb
+large.md        457    2638      6     37      584.0    94217.9     1526.4   172.700    1.83   1007.0     0.5 93211.8     449
+--- blood large runs=1
+pipeline: kokoro  sample_rate: 24000  channels: 1  voice: af_heart  speed: 1.00
+load: 877ms  warmup: 566ms  peak_rss: 430 MB
+
+doc          words   chars blocks chunks   pipe_us  synth_ms  first_ms   audio_ms   x_rt  prompt_ms   gen_ms   voc_ms  rss_mb
+large.md  457  2638  6  37  18  86810  829  172700  1.98  1252  0  85525  430

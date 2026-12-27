@@ -1,0 +1,137 @@
+== small.md words=43 blocks=2 chunks=4
+0	Small document.	250
+1	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+2	The queue plays one reply at a time while the next sentence is already being prepared.	0
+3	A short first chunk lets sound begin quickly.	250
+== medium.md words=154 blocks=3 chunks=13
+0	Medium document.	250
+1	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+2	The queue plays one reply at a time while the next sentence is already being prepared.	0
+3	A short first chunk lets sound begin quickly even when the document is long.	0
+4	Markdown headings, lists and links are turned into natural spoken blocks.	0
+5	Code blocks are skipped and announced instead of being read aloud.	0
+6	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+7	A global hotkey can read selected text from almost any application.	250
+8	When two agents finish together, their replies wait in arrival order.	0
+9	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+10	Every finished job stays in history so it can be replayed later.	0
+11	The model stays warm between jobs and unloads after a quiet period.	0
+12	A single local queue means one place to pause, skip.	250
+== large.md words=457 blocks=6 chunks=37
+0	Large document.	250
+1	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+2	The queue plays one reply at a time while the next sentence is already being prepared.	0
+3	A short first chunk lets sound begin quickly even when the document is long.	0
+4	Markdown headings, lists and links are turned into natural spoken blocks.	0
+5	Code blocks are skipped and announced instead of being read aloud.	0
+6	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+7	A global hotkey can read selected text from almost any application.	250
+8	When two agents finish together, their replies wait in arrival order.	0
+9	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+10	Every finished job stays in history so it can be replayed later.	0
+11	The model stays warm between jobs and unloads after a quiet period.	0
+12	A single local queue means one place to pause, skip or stop any reply.	0
+13	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+14	The queue plays one reply at a time while the next sentence is already being prepared.	250
+15	A short first chunk lets sound begin quickly even when the document is long.	0
+16	Markdown headings, lists and links are turned into natural spoken blocks.	0
+17	Code blocks are skipped and announced instead of being read aloud.	0
+18	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+19	A global hotkey can read selected text from almost any application.	0
+20	When two agents finish together, their replies wait in arrival order.	0
+21	The pronunciation dictionary replaces awkward words before the voice sees them.	250
+22	Every finished job stays in history so it can be replayed later.	0
+23	The model stays warm between jobs and unloads after a quiet period.	0
+24	A single local queue means one place to pause, skip or stop any reply.	0
+25	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+26	The queue plays one reply at a time while the next sentence is already being prepared.	0
+27	A short first chunk lets sound begin quickly even when the document is long.	0
+28	Markdown headings, lists and links are turned into natural spoken blocks.	250
+29	Code blocks are skipped and announced instead of being read aloud.	0
+30	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+31	A global hotkey can read selected text from almost any application.	0
+32	When two agents finish together, their replies wait in arrival order.	0
+33	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+34	Every finished job stays in history so it can be replayed later.	0
+35	The model stays warm between jobs and unloads after a quiet period.	0
+36	A single.	250
+== xlarge.md words=1012 blocks=11 chunks=79
+0	Xlarge document.	250
+1	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+2	The queue plays one reply at a time while the next sentence is already being prepared.	0
+3	A short first chunk lets sound begin quickly even when the document is long.	0
+4	Markdown headings, lists and links are turned into natural spoken blocks.	0
+5	Code blocks are skipped and announced instead of being read aloud.	0
+6	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+7	A global hotkey can read selected text from almost any application.	250
+8	When two agents finish together, their replies wait in arrival order.	0
+9	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+10	Every finished job stays in history so it can be replayed later.	0
+11	The model stays warm between jobs and unloads after a quiet period.	0
+12	A single local queue means one place to pause, skip or stop any reply.	0
+13	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+14	The queue plays one reply at a time while the next sentence is already being prepared.	250
+15	A short first chunk lets sound begin quickly even when the document is long.	0
+16	Markdown headings, lists and links are turned into natural spoken blocks.	0
+17	Code blocks are skipped and announced instead of being read aloud.	0
+18	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+19	A global hotkey can read selected text from almost any application.	0
+20	When two agents finish together, their replies wait in arrival order.	0
+21	The pronunciation dictionary replaces awkward words before the voice sees them.	250
+22	Every finished job stays in history so it can be replayed later.	0
+23	The model stays warm between jobs and unloads after a quiet period.	0
+24	A single local queue means one place to pause, skip or stop any reply.	0
+25	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+26	The queue plays one reply at a time while the next sentence is already being prepared.	0
+27	A short first chunk lets sound begin quickly even when the document is long.	0
+28	Markdown headings, lists and links are turned into natural spoken blocks.	250
+29	Code blocks are skipped and announced instead of being read aloud.	0
+30	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+31	A global hotkey can read selected text from almost any application.	0
+32	When two agents finish together, their replies wait in arrival order.	0
+33	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+34	Every finished job stays in history so it can be replayed later.	0
+35	The model stays warm between jobs and unloads after a quiet period.	0
+36	A single local queue means one place to pause, skip or stop any reply.	0
+37	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+38	The queue plays one reply at a time while the next sentence is already being prepared.	0
+39	A short first chunk lets sound begin quickly even when the document is long.	0
+40	Markdown headings, lists and links are turned into natural spoken blocks.	0
+41	Code blocks are skipped and announced instead of being read aloud.	0
+42	Pauses at the end of a paragraph give the listener time to follow the argument.	250
+43	A global hotkey can read selected text from almost any application.	0
+44	When two agents finish together, their replies wait in arrival order.	0
+45	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+46	Every finished job stays in history so it can be replayed later.	0
+47	The model stays warm between jobs and unloads after a quiet period.	0
+48	A single local queue means one place to pause, skip or stop any reply.	0
+49	Local speech keeps every word on this Mac and starts as soon as a job arrives.	250
+50	The queue plays one reply at a time while the next sentence is already being prepared.	0
+51	A short first chunk lets sound begin quickly even when the document is long.	0
+52	Markdown headings, lists and links are turned into natural spoken blocks.	0
+53	Code blocks are skipped and announced instead of being read aloud.	0
+54	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+55	A global hotkey can read selected text from almost any application.	0
+56	When two agents finish together, their replies wait in arrival order.	250
+57	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+58	Every finished job stays in history so it can be replayed later.	0
+59	The model stays warm between jobs and unloads after a quiet period.	0
+60	A single local queue means one place to pause, skip or stop any reply.	0
+61	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+62	The queue plays one reply at a time while the next sentence is already being prepared.	0
+63	A short first chunk lets sound begin quickly even when the document is long.	250
+64	Markdown headings, lists and links are turned into natural spoken blocks.	0
+65	Code blocks are skipped and announced instead of being read aloud.	0
+66	Pauses at the end of a paragraph give the listener time to follow the argument.	0
+67	A global hotkey can read selected text from almost any application.	0
+68	When two agents finish together, their replies wait in arrival order.	0
+69	The pronunciation dictionary replaces awkward words before the voice sees them.	0
+70	Every finished job stays in history so it can be replayed later.	0
+71	The model stays warm between jobs and unloads after a quiet period.	0
+72	A single local queue means one place to pause, skip or stop any reply.	0
+73	Local speech keeps every word on this Mac and starts as soon as a job arrives.	0
+74	The queue plays one reply at a time while the next sentence is already being prepared.	0
+75	A short first chunk lets sound begin quickly even when the document is long.	0
+76	Markdown headings, lists and links are turned into natural spoken blocks.	0
+77	Code blocks are skipped and announced instead of being read aloud.	250
+78	Pauses at the end of a paragraph give.	250

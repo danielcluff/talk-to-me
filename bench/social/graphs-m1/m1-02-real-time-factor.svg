@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="chart-title chart-desc">
+  <title id="chart-title">Real-time factor: 1.6× → 9.5× on an M1</title>
+  <desc id="chart-desc">Grouped bar chart of real-time factor on an Apple M1. Baseline: 1.61× for small, 1.64× for medium, 1.63× for large, 1.64× for xlarge. Optimized: 9.41×, 9.51×, 9.57×, and 9.52×. RTF is audio seconds divided by synthesis seconds; higher is faster. A dashed line marks 1× real time. All runs are on an Apple M1, macOS 27.2.1; single run per document.</desc>
+  <defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0B121B"/>
+    <stop offset="1" stop-color="#070B11"/>
+  </linearGradient>
+  <radialGradient id="glowA" cx="0.10" cy="0" r="0.85">
+    <stop offset="0" stop-color="#1F3C5B" stop-opacity="0.40"/>
+    <stop offset="0.62" stop-color="#1F3C5B" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="glowB" cx="1" cy="1" r="0.72">
+    <stop offset="0" stop-color="#1E4A3C" stop-opacity="0.22"/>
+    <stop offset="0.66" stop-color="#1E4A3C" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="baseFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FF94A2"/>
+    <stop offset="1" stop-color="#FF6275"/>
+  </linearGradient>
+  <linearGradient id="optFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#78F2C1"/>
+    <stop offset="1" stop-color="#3DDC97"/>
+  </linearGradient>
+</defs>
+  <rect width="1600" height="1000" fill="url(#bg)"/><rect width="1600" height="1000" fill="url(#glowA)"/><rect width="1600" height="1000" fill="url(#glowB)"/>
+  <rect x="56" y="35" width="10" height="17" rx="4" fill="#FF6275"/>
+  <rect x="69" y="35" width="10" height="17" rx="4" fill="#3DDC97"/>
+  <text x="92" y="50" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="2.1">TALK TO ME  ·  KOKORO OPTIMIZATION  ·  APPLE M1 BENCHMARK</text>
+  <rect x="1256" y="24" width="288" height="42" rx="21" fill="#121D29" stroke="#2A3D53" stroke-width="1.4"/>
+  <text x="1400" y="51.2" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="600" fill="#D7E2EE" text-anchor="middle">Apple M1 · 1.6× → 9.5×</text>
+  <text x="56" y="112" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="56" font-weight="800" fill="#F3F7FB" text-anchor="start" letter-spacing="-1.4">Real-time factor: 1.6× → 9.5× on an M1</text>
+  <text x="56" y="157" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#94A8BD" text-anchor="start">RTF = audio seconds ÷ synthesis seconds · higher is faster · Apple M1 · single run per document</text>
+  <rect x="56" y="190" width="1488" height="690" rx="26" fill="#0F1722" stroke="#223349" stroke-width="1.5" opacity="0.94"/>
+  <text x="150" y="234" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="1.4">REAL-TIME FACTOR (× FASTER THAN PLAYBACK) · HIGHER IS BETTER</text>
+  <circle cx="1380.25" cy="226.5" r="7.35" fill="#3DDC97"/>
+  <text x="1396.6" y="233.64" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#D7E2EE" text-anchor="start">Optimized</text>
+  <circle cx="1229.75" cy="226.5" r="7.35" fill="#FF6275"/>
+  <text x="1246.1" y="233.64" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#D7E2EE" text-anchor="start">Baseline</text>
+  <line x1="150" y1="772" x2="1510" y2="772" stroke="#364D67" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="130" y="779" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#94A8BD" text-anchor="end">0</text>
+  <line x1="150" y1="688.67" x2="1510" y2="688.67" stroke="#1B2B3C" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="130" y="695.67" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#94A8BD" text-anchor="end">2×</text>
+  <line x1="150" y1="605.33" x2="1510" y2="605.33" stroke="#1B2B3C" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="130" y="612.33" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#94A8BD" text-anchor="end">4×</text>
+  <line x1="150" y1="522" x2="1510" y2="522" stroke="#1B2B3C" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="130" y="529" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#94A8BD" text-anchor="end">6×</text>
+  <line x1="150" y1="438.67" x2="1510" y2="438.67" stroke="#1B2B3C" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="130" y="445.67" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#94A8BD" text-anchor="end">8×</text>
+  <line x1="150" y1="355.33" x2="1510" y2="355.33" stroke="#1B2B3C" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="130" y="362.33" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#94A8BD" text-anchor="end">10×</text>
+  <line x1="150" y1="730.33" x2="1510" y2="730.33" stroke="#6E879F" stroke-width="2" stroke-linecap="round" stroke-dasharray="7 9" opacity="0.9"/>
+  <text x="830" y="720.33" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#9BB2C9" text-anchor="middle">1× real time</text>
+  <rect x="227" y="704.92" width="86" height="67.08" rx="10" fill="url(#baseFill)"/>
+  <text x="270" y="692.92" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">1.61×</text>
+  <rect x="327" y="379.92" width="86" height="392.08" rx="10" fill="url(#optFill)"/>
+  <text x="370" y="367.92" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">9.41×</text>
+  <text x="320" y="814" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#D7E2EE" text-anchor="middle">small</text>
+  <text x="320" y="842" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#94A8BD" text-anchor="middle">43 words  ·  15.3 s audio</text>
+  <rect x="567" y="703.67" width="86" height="68.33" rx="10" fill="url(#baseFill)"/>
+  <text x="610" y="691.67" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">1.64×</text>
+  <rect x="667" y="375.75" width="86" height="396.25" rx="10" fill="url(#optFill)"/>
+  <text x="710" y="363.75" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">9.51×</text>
+  <text x="660" y="814" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#D7E2EE" text-anchor="middle">medium</text>
+  <text x="660" y="842" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#94A8BD" text-anchor="middle">154 words  ·  58.5 s audio</text>
+  <rect x="907" y="704.08" width="86" height="67.92" rx="10" fill="url(#baseFill)"/>
+  <text x="950" y="692.08" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">1.63×</text>
+  <rect x="1007" y="373.25" width="86" height="398.75" rx="10" fill="url(#optFill)"/>
+  <text x="1050" y="361.25" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">9.57×</text>
+  <text x="1000" y="814" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#D7E2EE" text-anchor="middle">large</text>
+  <text x="1000" y="842" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#94A8BD" text-anchor="middle">457 words  ·  172.6 s audio</text>
+  <rect x="1247" y="703.67" width="86" height="68.33" rx="10" fill="url(#baseFill)"/>
+  <text x="1290" y="691.67" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">1.64×</text>
+  <rect x="1347" y="375.33" width="86" height="396.67" rx="10" fill="url(#optFill)"/>
+  <text x="1390" y="363.33" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26.5" font-weight="750" fill="#F3F7FB" text-anchor="middle">9.52×</text>
+  <text x="1340" y="814" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#D7E2EE" text-anchor="middle">xlarge</text>
+  <text x="1340" y="842" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#94A8BD" text-anchor="middle">1012 words  ·  377.6 s audio</text>
+  <text x="56" y="926" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#73889E" text-anchor="start">Methods: single run per document · Apple M1 (MacBook Pro 17,1 · 8-core CPU/GPU · 8 GB RAM) · macOS 27.2.1 · precompiled Metal shaders.</text>
+  <text x="56" y="958" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#73889E" text-anchor="start">Optimized is ~5.8× faster than baseline and &gt;9× faster than real-time on every document · audio counted, not played.</text>
+</svg>

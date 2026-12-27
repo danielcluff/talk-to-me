@@ -1,0 +1,14 @@
+Package {
+    name: "talk_bench"
+    entry: "talk_bench.main"
+    ffi: Ffi {
+        symbols: ["bench_*"]
+        common: Link {
+            c_sources: ["bridge.c"]
+            include_dirs: ["vendor"]
+            lib_dirs: ["vendor"]
+            libs: ["talk_engine_all", "c++"]
+            frameworks: ["Foundation", "Metal", "MetalKit", "Accelerate", "AudioToolbox", "CoreAudio"]
+        }
+    }
+}

@@ -135,6 +135,36 @@ pub fn build(b: *std.Build) void {
     const run_spike = b.addRunFile(spike_bin);
     run_spike.addPassthruArgs();
     b.step("spike", "Run the engine spike").dependOn(&run_spike.step);
+
+    // Benchmark: the real markdown/chunker pipeline + engine synthesis on fixed documents.
+    const bench_markdown_mod = b.createModule(.{
+        .root_source_file = b.path("src/text/markdown.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    bench_markdown_mod.addImport("c", c_mod);
+    const bench_chunk_mod = b.createModule(.{
+        .root_source_file = b.path("src/text/chunk.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("bench/engine_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    bench_mod.addImport("c", c_mod);
+    bench_mod.addImport("text/markdown.zig", bench_markdown_mod);
+    bench_mod.addImport("text/chunk.zig", bench_chunk_mod);
+    const bench_bin = appleLink(b, "engine_bench", bench_mod, engine_lib, &cmake_build.step);
+    const install_bench = b.addInstallBinFile(bench_bin, "engine_bench");
+    install_bench.step.dependOn(&cmake_build.step);
+    // Install beside the metallibs so the engine finds them; run the installed binary directly:
+    //   zig build --release bench && ./zig-out/bin/engine_bench bench/docs/*.md
+    b.step("bench", "Build the engine/document benchmark into zig-out/bin/engine_bench").dependOn(&install_bench.step);
 }
 
 /// Compile `root` to an object and link it with the engine archive using

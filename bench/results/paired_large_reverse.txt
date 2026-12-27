@@ -1,0 +1,12 @@
+--- blood large runs=1 (reverse order)
+pipeline: kokoro  sample_rate: 24000  channels: 1  voice: af_heart  speed: 1.00
+load: 658ms  warmup: 578ms  peak_rss: 452 MB
+
+doc          words   chars blocks chunks   pipe_us  synth_ms  first_ms   audio_ms   x_rt  prompt_ms   gen_ms   voc_ms  rss_mb
+large.md  457  2638  6  37  9  89689  783  172700  1.92  1195  0  88459  457
+--- zig large runs=1 (reverse order)
+pipeline: kokoro  sample_rate: 24000  channels: 1  voice: (default)  speed: 1.00
+load: 1.246s  warmup: 0.594s  peak_rss: 389 MB
+
+doc           words   chars blocks chunks    pipe_us   synth_ms   first_ms   audio_s    x_rt prompt_ms  gen_ms  voc_ms  rss_mb
+large.md        457    2638      6     37      194.1    97086.2      883.6   172.700    1.78   1230.9     0.5 95856.2     412

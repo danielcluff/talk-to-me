@@ -1,0 +1,276 @@
+/// Blood benchmark mirroring bench/engine_bench.zig: read fixed documents, run
+/// a Markdown-ish block + sentence chunker, and synthesize each chunk through
+/// Talk to Me's C engine archive (the same llama.cpp/Kokoro build as Zig).
+namespace talk_bench
+
+@repr(C)
+@derive(Copy)
+struct BenchResult {
+    prompt_s: f64
+    gen_s: f64
+    vocoder_s: f64
+    audio_s: f64
+    samples: u64
+}
+
+extern service Engine {
+    fn bench_engine_load(path: [u8], mmproj: [u8], mut err: [u8]) -> u64 = "bench_engine_load"
+    fn bench_engine_free(handle: u64) -> () = "bench_engine_free"
+    fn bench_engine_info(handle: u64, mut sr: i32, mut ch: i32) -> i32 = "bench_engine_info"
+    fn bench_peak_rss_mb() -> f64 = "bench_peak_rss_mb"
+    fn bench_synth(handle: u64, text: [u8], voice: [u8], speed: f32, seed: u32, mut out: BenchResult, mut err: [u8]) -> i32 = "bench_synth"
+}
+
+struct Chunk {
+    text: str
+}
+
+fn is_space(ch: u8) -> bool {
+    ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+}
+
+fn is_terminal(ch: u8) -> bool {
+    ch == '.' || ch == '!' || ch == '?' || ch == ':' || ch == ';'
+}
+
+fn trim_ascii(src: [u8]) -> [u8] {
+    let lo: u64 = 0
+    let hi: u64 = src.len()
+    while lo < hi && is_space(src[lo]) { lo += 1 }
+    while hi > lo && is_space(src[hi - 1]) { hi -= 1 }
+    src[lo..hi]
+}
+
+fn starts_with(src: [u8], prefix: str) -> bool {
+    if src.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        if src[i] != prefix.byte(i) { return false }
+    }
+    true
+}
+
+fn word_count(src: [u8]) -> u64 {
+    let n: u64 = 0
+    let in_word = false
+    for i in 0..src.len() {
+        if is_space(src[i]) {
+            in_word = false
+        } else {
+            if !in_word { n += 1 }
+            in_word = true
+        }
+    }
+    n
+}
+
+fn basename(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { cut = i + 1 }
+    }
+    path[cut..path.len()]
+}
+
+fn flush_block(mut cur: std.bytes.Bytes, mut out: Vec<str>) fails { std.Malformed } {
+    if cur.len() == 0 { return }
+    let data = cur.view_of()
+    if !is_terminal(data[data.len() - 1]) { cur.push_byte('.') }
+    let txt = cur.to_str()?
+    out.push(move txt)
+    cur.clear()
+}
+
+/// Blank lines separate blocks; leading "# " and "- " markers are stripped;
+/// lines in one block join with a space; a missing terminal gets a period.
+fn build_blocks(src: [u8], mut out: Vec<str>) fails { std.Malformed } {
+    let cur = std.bytes.Bytes.with_capacity(256)
+    let at: u64 = 0
+    while at <= src.len() {
+        let nl = std.bytes.find_byte(src, at, src.len(), '\n')
+        let line_end = nl
+        if line_end > at && src[line_end - 1] == '\r' { line_end -= 1 }
+        let line = trim_ascii(src[at..line_end])
+        if line.len() == 0 {
+            flush_block(mut cur, mut out)?
+        } else {
+            let body = line
+            if cur.len() == 0 {
+                if starts_with(body, "# ") {
+                    body = trim_ascii(body[1..])
+                } else if starts_with(body, "- ") {
+                    body = trim_ascii(body[1..])
+                }
+            }
+            if cur.len() > 0 { cur.push_byte(' ') }
+            cur.push_bytes(body)
+        }
+        if nl >= src.len() { break }
+        at = nl + 1
+    }
+    flush_block(mut cur, mut out)?
+}
+
+fn sentence_end(src: [u8], from: u64) -> u64 {
+    loop (i: u64 = from) {
+        if i >= src.len() { break src.len() }
+        let ch = src[i]
+        if ch == '.' || ch == '!' || ch == '?' {
+            let end = loop (j: u64 = i + 1) {
+                if j < src.len() && (src[j] == '.' || src[j] == '!' || src[j] == '?') { continue(j + 1) }
+                break j
+            }
+            let end2 = loop (j: u64 = end) {
+                if j < src.len() && (src[j] == '"' || src[j] == '\'' || src[j] == ')' || src[j] == ']') { continue(j + 1) }
+                break j
+            }
+            if end2 < src.len() && !is_space(src[end2]) { continue(end2) }
+            break end2
+        }
+        continue(i + 1)
+    }
+}
+
+fn chunk_block(src: [u8], mut chunks: Vec<Chunk>) fails { std.Malformed } {
+    let pos: u64 = 0
+    while pos < src.len() {
+        let end = sentence_end(src, pos)
+        let piece = trim_ascii(src[pos..end])
+        let txt = std.text.from_utf8_slice(piece)?
+        chunks.push(Chunk { text: move txt })
+        pos = end
+    }
+}
+
+/// Prepare a document: blocks count and sentence chunks (the same sentence
+/// boundaries the Zig chunker finds on these fixed documents).
+fn prepare_document(src: [u8], mut chunks: Vec<Chunk>) -> u64 fails { std.Malformed } {
+    let blocks = Vec.new<str>()
+    build_blocks(src, mut blocks)?
+    for bi in 0..blocks.len() {
+        chunk_block(blocks[bi], mut chunks)?
+    }
+    blocks.len()
+}
+
+fn flag_value(args: Vec<str>, name: str) -> Option<str> {
+    let i: u64 = 0
+    while i + 1 < args.len() {
+        if args[i] == name { return .Some(args[i + 1].clone()) }
+        i += 1
+    }
+    .None
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { Engine, std.sys.Host } {
+        let args = std.os.args()
+        let voice = flag_value(args, "--voice") ?? "af_heart"
+        let runs = if flag_value(args, "--runs") is .Some(v) { std.num.parse_u64(v) ?? 1 } else { 1 }
+        let dump = flag_value(args, "--dump") is .Some(_)
+        let run_count = if runs == 0 { 1 } else { runs }
+
+        if dump {
+            let i: u64 = 0
+            while i < args.len() {
+                let a = args[i]
+                if a == "--voice" || a == "--runs" {
+                    i += 2
+                    continue
+                }
+                if a == "--dump" { i += 1; continue }
+                let text = std.sys.Fs.read_text(a)?
+                let chunks = Vec.new<Chunk>()
+                let nblocks = prepare_document(text, mut chunks)?
+                std.sys.Stdio.write_out("== ${basename(a)} words=${word_count(text)} blocks=$nblocks chunks=${chunks.len()}\n")?
+                for ci in 0..chunks.len() {
+                    std.sys.Stdio.write_out("$ci\t${chunks[ci].text}\n")?
+                }
+                i += 1
+            }
+            return
+        }
+
+        let home = std.sys.Env.var("HOME") ?? "/tmp"
+        let model = "${home}/Library/Application Support/TalkToMe/models/kokoro/Kokoro-82M-F32.gguf"
+        let mmproj = "${home}/Library/Application Support/TalkToMe/models/kokoro/mmproj-Kokoro-82M-F16.gguf"
+        let err_buf = std.bytes.Bytes.zeroed(512)
+        let err_slice = err_buf.slice_mut(0, 512)
+        let t_load = std.perf.now_ns()
+        let engine = Engine.bench_engine_load(model, mmproj, mut err_slice)
+        let load_ns = std.perf.now_ns() - t_load
+        if engine == 0 {
+            std.sys.Stdio.eprintln("load failed: ${std.text.from_utf8_slice(err_buf.view_of())?}")
+            return
+        }
+        defer Engine.bench_engine_free(engine)
+        let sr: i32 = 0
+        let ch: i32 = 0
+        Engine.bench_engine_info(engine, mut sr, mut ch)
+
+        // Warm-up, matching the Zig benchmark's "Hello." call.
+        let warm = BenchResult { prompt_s: 0.0, gen_s: 0.0, vocoder_s: 0.0, audio_s: 0.0, samples: 0 }
+        let warm_err_buf = std.bytes.Bytes.zeroed(512)
+        let warm_err_slice = warm_err_buf.slice_mut(0, 512)
+        let t_warm = std.perf.now_ns()
+        Engine.bench_synth(engine, b"Hello.", voice, 1.0, 42, mut warm, mut warm_err_slice)
+        let warm_ns = std.perf.now_ns() - t_warm
+        std.sys.Stdio.write_out("pipeline: kokoro  sample_rate: $sr  channels: $ch  voice: $voice  speed: 1.00\n")?
+        std.sys.Stdio.write_out("load: ${load_ns / 1_000_000}ms  warmup: ${warm_ns / 1_000_000}ms  peak_rss: ${Engine.bench_peak_rss_mb().to_u64()} MB\n\n")?
+        std.sys.Stdio.write_out("doc          words   chars blocks chunks   pipe_us  synth_ms  first_ms   audio_ms   x_rt  prompt_ms   gen_ms   voc_ms  rss_mb\n")?
+
+        let i: u64 = 0
+        while i < args.len() {
+            let a = args[i]
+            if a == "--voice" || a == "--runs" {
+                i += 2
+                continue
+            }
+            if a == "--dump" { i += 1; continue }
+            let text = std.sys.Fs.read_text(a)?
+            let t_pipe = std.perf.now_ns()
+            let chunks = Vec.new<Chunk>()
+            let nblocks = prepare_document(text, mut chunks)?
+            let pipe_ns = std.perf.now_ns() - t_pipe
+            let words = word_count(text)
+            let chars = text.len()
+            for _run in 0..run_count {
+                let synth_ns: u64 = 0
+                let first_ns: u64 = 0
+                let prompt_ms: u64 = 0
+                let gen_ms: u64 = 0
+                let voc_ms: u64 = 0
+                let samples: u64 = 0
+                let ok = true
+                for ci in 0..chunks.len() {
+                    let out = BenchResult { prompt_s: 0.0, gen_s: 0.0, vocoder_s: 0.0, audio_s: 0.0, samples: 0 }
+                    let c_err_buf = std.bytes.Bytes.zeroed(512)
+                    let c_err_slice = c_err_buf.slice_mut(0, 512)
+                    let t0 = std.perf.now_ns()
+                    let rc = Engine.bench_synth(engine, chunks[ci].text, voice, 1.0, 42, mut out, mut c_err_slice)
+                    let dt = std.perf.now_ns() - t0
+                    if rc != 0 {
+                        std.sys.Stdio.eprintln("synthesis failed on chunk $ci: ${std.text.from_utf8_slice(c_err_buf.view_of())?}")
+                        ok = false
+                        break
+                    }
+                    synth_ns += dt
+                    if ci == 0 { first_ns = dt }
+                    prompt_ms += (out.prompt_s * 1000.0).to_u64()
+                    gen_ms += (out.gen_s * 1000.0).to_u64()
+                    voc_ms += (out.vocoder_s * 1000.0).to_u64()
+                    samples += out.samples
+                }
+                if ok {
+                    let channels = if ch > 0 { ch.to_u64() } else { 1 }
+                    let rate = if sr > 0 { sr.to_u64() } else { 24000 }
+                    let audio_ms = samples * 1000 / (rate * channels)
+                    let x_rt_x100 = if synth_ns > 0 { audio_ms * 100_000_000 / synth_ns } else { 0 }
+                    let frac_n = x_rt_x100 % 100
+                    let frac = if frac_n < 10 { "0${frac_n}" } else { "${frac_n}" }
+                    std.sys.Stdio.write_out("${basename(a)}  $words  $chars  $nblocks  ${chunks.len()}  ${pipe_ns / 1000}  ${synth_ns / 1_000_000}  ${first_ns / 1_000_000}  $audio_ms  ${x_rt_x100 / 100}.$frac  $prompt_ms  $gen_ms  $voc_ms  ${Engine.bench_peak_rss_mb().to_u64()}\n")?
+                }
+            }
+            i += 1
+        }
+    }
+}

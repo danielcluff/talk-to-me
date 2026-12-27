@@ -1,0 +1,8 @@
+pipeline: kokoro  sample_rate: 24000  channels: 1  voice: (default)  speed: 1.00
+load: 0.891s  warmup: 0.172s  peak_rss: 510 MB
+
+doc           words   chars blocks chunks    pipe_us   synth_ms   first_ms   audio_s    x_rt prompt_ms  gen_ms  voc_ms  rss_mb
+small.md         43     230      2      4       93.2     2399.0      197.7    15.325    6.39     84.9     0.1  2314.0     529
+medium.md       154     893      3     13       21.5    10023.2      521.4    58.475    5.83    417.6     0.3  9605.2     529
+large.md        457    2638      6     37       46.3    30974.7      285.1   172.700    5.58   1476.3     1.4 29495.1     529
+xlarge.md      1012    5809     11     79      105.1    63288.7      469.4   377.775    5.97   2942.3     1.2 60342.1     529

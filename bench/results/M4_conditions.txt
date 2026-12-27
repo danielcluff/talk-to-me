@@ -1,0 +1,24 @@
+=== conditions start: 2026-12-26 22:58:48 ===
+22:58  up 7 days, 22:44, 10 users, load averages: 2.46 2.59 2.85
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=21430371)	38%; discharging; 1:42 remaining present: true
+=== conditions before optimized: 2026-12-26 23:03:55 ===
+23:03  up 7 days, 22:49, 10 users, load averages: 2.56 2.90 2.95
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=21430371)	35%; discharging; 1:02 remaining present: true
+=== conditions end: 2026-12-26 23:05:10 ===
+23:05  up 7 days, 22:51, 10 users, load averages: 2.95 2.92 2.95
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=21430371)	34%; discharging; 0:58 remaining present: true
+=== paired rerun after optimization passes 2/3: optimized 2026-12-27 01:12:17 ===
+01:12  up 8 days, 58 mins, 10 users, load averages: 3.47 3.53 3.62
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=21430371)	38%; charging; 3:30 remaining present: true
+=== paired rerun: baseline 2026-12-27 01:13:21 ===
+01:13  up 8 days, 59 mins, 10 users, load averages: 3.75 3.58 3.63
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=21430371)	38%; charging; (no estimate) present: true
+=== conditions after rerun (2026-12-27 01:20:25) ===
+ 1:20  up 8 days,  1:06, 10 users, load averages: 7.73 7.07 5.48
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=21430371)	40%; charging; 3:49 remaining present: true

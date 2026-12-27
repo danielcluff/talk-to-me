@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="chart-title chart-desc">
+  <title id="chart-title">Front-end overhead: microseconds, not seconds</title>
+  <desc id="chart-desc">Log-scale range chart of front-end text and chunking overhead per document. Zig ranges from 0.06 to 0.58 milliseconds (60 to 580 microseconds). Blood ranges from 0.003 to 0.048 milliseconds (3 to 48 microseconds). An annotation says even the 0.58 millisecond maximum is less than 0.01 percent of the shortest synthesis run, 8.05 seconds.</desc>
+  <defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0B121B"/>
+    <stop offset="1" stop-color="#070B11"/>
+  </linearGradient>
+  <radialGradient id="glowA" cx="0.10" cy="0" r="0.85">
+    <stop offset="0" stop-color="#1F3C5B" stop-opacity="0.40"/>
+    <stop offset="0.62" stop-color="#1F3C5B" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="glowB" cx="1" cy="1" r="0.72">
+    <stop offset="0" stop-color="#4C1F30" stop-opacity="0.22"/>
+    <stop offset="0.66" stop-color="#4C1F30" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="zigFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFC65A"/>
+    <stop offset="1" stop-color="#FFB224"/>
+  </linearGradient>
+  <linearGradient id="bloodFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FF738A"/>
+    <stop offset="1" stop-color="#FF506E"/>
+  </linearGradient>
+</defs>
+  <rect width="1600" height="1000" fill="url(#bg)"/><rect width="1600" height="1000" fill="url(#glowA)"/><rect width="1600" height="1000" fill="url(#glowB)"/>
+  <rect x="56" y="35" width="10" height="17" rx="4" fill="#FFB224"/>
+  <rect x="69" y="35" width="10" height="17" rx="4" fill="#FF506E"/>
+  <text x="92" y="50" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="2.1">TALK TO ME  ·  INITIAL BENCHMARK  ·  BLOOD VS ZIG</text>
+  <rect x="1330" y="24" width="214" height="42" rx="21" fill="#121D29" stroke="#2A3D53" stroke-width="1.4"/>
+  <text x="1437" y="51.2" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="600" fill="#D7E2EE" text-anchor="middle">Text + chunking only</text>
+  <text x="56" y="112" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="56" font-weight="800" fill="#F3F7FB" text-anchor="start" letter-spacing="-1.4">Front-end overhead: microseconds, not seconds</text>
+  <text x="56" y="157" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#94A8BD" text-anchor="start">Text + chunk pipeline time per document · log scale · lower is better</text>
+  <rect x="56" y="190" width="1488" height="690" rx="26" fill="#0F1722" stroke="#223349" stroke-width="1.5" opacity="0.94"/>
+  <text x="360" y="234" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="1.4">FRONT-END TIME PER DOCUMENT (MILLISECONDS, LOG SCALE) · LOWER IS BETTER</text>
+  <line x1="472.38" y1="270" x2="472.38" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="538.13" y1="270" x2="538.13" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="584.77" y1="270" x2="584.77" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="620.95" y1="270" x2="620.95" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="650.51" y1="270" x2="650.51" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="675.5" y1="270" x2="675.5" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="697.15" y1="270" x2="697.15" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="716.25" y1="270" x2="716.25" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="845.72" y1="270" x2="845.72" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="911.46" y1="270" x2="911.46" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="958.1" y1="270" x2="958.1" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="994.28" y1="270" x2="994.28" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1023.84" y1="270" x2="1023.84" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1048.84" y1="270" x2="1048.84" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1070.49" y1="270" x2="1070.49" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1089.58" y1="270" x2="1089.58" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1219.05" y1="270" x2="1219.05" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1284.79" y1="270" x2="1284.79" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1331.44" y1="270" x2="1331.44" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1367.62" y1="270" x2="1367.62" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1397.18" y1="270" x2="1397.18" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1422.17" y1="270" x2="1422.17" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1443.82" y1="270" x2="1443.82" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="1462.92" y1="270" x2="1462.92" y2="700" stroke="#15222F" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <line x1="360" y1="270" x2="360" y2="700" stroke="#243950" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="360" y="730" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#94A8BD" text-anchor="middle">0.001</text>
+  <text x="360" y="752" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="500" fill="#73889E" text-anchor="middle">1 µs</text>
+  <line x1="733.33" y1="270" x2="733.33" y2="700" stroke="#243950" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="733.33" y="730" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#94A8BD" text-anchor="middle">0.01</text>
+  <text x="733.33" y="752" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="500" fill="#73889E" text-anchor="middle">10 µs</text>
+  <line x1="1106.67" y1="270" x2="1106.67" y2="700" stroke="#243950" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="1106.67" y="730" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#94A8BD" text-anchor="middle">0.1</text>
+  <text x="1106.67" y="752" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="500" fill="#73889E" text-anchor="middle">100 µs</text>
+  <line x1="1480" y1="270" x2="1480" y2="700" stroke="#243950" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="1480" y="730" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#94A8BD" text-anchor="middle">1 ms</text>
+  <text x="1480" y="752" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="500" fill="#73889E" text-anchor="middle">1,000 µs</text>
+  <circle cx="98" cy="392" r="7" fill="#FFB224"/>
+  <text x="116" y="395" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="29" font-weight="750" fill="#D7E2EE" text-anchor="start">Zig</text>
+  <text x="116" y="420" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="500" fill="#94A8BD" text-anchor="start">Talk to Me baseline</text>
+  <rect x="1023.84" y="364" width="367.84" height="56" rx="28" fill="url(#zigFill)"/>
+  <circle cx="1023.84" cy="392" r="7.5" fill="#0F1722" stroke="#FFB224" stroke-width="3.6"/>
+  <circle cx="1391.68" cy="392" r="7.5" fill="#0F1722" stroke="#FFB224" stroke-width="3.6"/>
+  <text x="1023.84" y="336" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="750" fill="#F3F7FB" text-anchor="middle">0.06 ms</text>
+  <text x="1391.68" y="336" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="750" fill="#F3F7FB" text-anchor="middle">0.58 ms</text>
+  <circle cx="98" cy="574" r="7" fill="#FF506E"/>
+  <text x="116" y="577" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="29" font-weight="750" fill="#D7E2EE" text-anchor="start">Blood</text>
+  <text x="116" y="602" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="500" fill="#94A8BD" text-anchor="start">Blood 0.0.24 + C FFI</text>
+  <rect x="538.13" y="546" width="449.54" height="56" rx="28" fill="url(#bloodFill)"/>
+  <circle cx="538.13" cy="574" r="7.5" fill="#0F1722" stroke="#FF506E" stroke-width="3.6"/>
+  <circle cx="987.66" cy="574" r="7.5" fill="#0F1722" stroke="#FF506E" stroke-width="3.6"/>
+  <text x="538.13" y="518" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="750" fill="#F3F7FB" text-anchor="middle">0.003 ms</text>
+  <text x="987.66" y="518" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="750" fill="#F3F7FB" text-anchor="middle">0.048 ms</text>
+  <rect x="84" y="778" width="1432" height="64" rx="16" fill="#131F2C" stroke="#273B52" stroke-width="1.4"/>
+  <rect x="104" y="794" width="4" height="32" rx="2" fill="#567490"/>
+  <text x="124" y="817" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="600" fill="#D7E2EE" text-anchor="start">Even the slowest front end (0.58 ms) is &lt;0.01% of the shortest synthesis run (8.05 s).</text>
+  <text x="56" y="926" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#73889E" text-anchor="start">Front end only: Markdown/chunk pipeline + C FFI bridge. Synthesis takes 8.05–221.1 s per document.</text>
+  <text x="56" y="958" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#73889E" text-anchor="start">Blood front end: real Blood 0.0.24 implementation + C bridge · identical chunk lists on all 4 docs · audio counted, not played.</text>
+</svg>

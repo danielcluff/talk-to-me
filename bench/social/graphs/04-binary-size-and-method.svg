@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="chart-title chart-desc">
+  <title id="chart-title">Smaller binary. Same memory. Same speech.</title>
+  <desc id="chart-desc">Horizontal bar chart of benchmark executable size: Zig 12 megabytes, Blood 7.9 megabytes, 34 percent smaller and 3.9 megabytes saved. Four cards below note one shared C engine archive (llama.cpp, libmtmd and Metal Kokoro, about 97 percent of time), identical chunk lists on all four documents, peak RSS around 400 to 470 megabytes for both, and no meaningful TTS speed gap. A footer says rewriting the front end does not speed up TTS; the remaining time is the shared Kokoro engine, so speedups belong in engine and Metal kernels.</desc>
+  <defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0B121B"/>
+    <stop offset="1" stop-color="#070B11"/>
+  </linearGradient>
+  <radialGradient id="glowA" cx="0.10" cy="0" r="0.85">
+    <stop offset="0" stop-color="#1F3C5B" stop-opacity="0.40"/>
+    <stop offset="0.62" stop-color="#1F3C5B" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="glowB" cx="1" cy="1" r="0.72">
+    <stop offset="0" stop-color="#4C1F30" stop-opacity="0.22"/>
+    <stop offset="0.66" stop-color="#4C1F30" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="zigFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFC65A"/>
+    <stop offset="1" stop-color="#FFB224"/>
+  </linearGradient>
+  <linearGradient id="bloodFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FF738A"/>
+    <stop offset="1" stop-color="#FF506E"/>
+  </linearGradient>
+</defs>
+  <rect width="1600" height="1000" fill="url(#bg)"/><rect width="1600" height="1000" fill="url(#glowA)"/><rect width="1600" height="1000" fill="url(#glowB)"/>
+  <rect x="56" y="35" width="10" height="17" rx="4" fill="#FFB224"/>
+  <rect x="69" y="35" width="10" height="17" rx="4" fill="#FF506E"/>
+  <text x="92" y="50" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="2.1">TALK TO ME  ·  INITIAL BENCHMARK  ·  BLOOD VS ZIG</text>
+  <rect x="1278" y="24" width="266" height="42" rx="21" fill="#121D29" stroke="#2A3D53" stroke-width="1.4"/>
+  <text x="1411" y="51.2" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="600" fill="#D7E2EE" text-anchor="middle">Peak RSS ≈400–470 MB both</text>
+  <text x="56" y="112" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="56" font-weight="800" fill="#F3F7FB" text-anchor="start" letter-spacing="-1.4">Smaller binary. Same memory. Same speech.</text>
+  <text x="56" y="157" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#94A8BD" text-anchor="start">Benchmark executable size · peak RSS with model loaded · same shared C engine</text>
+  <rect x="56" y="190" width="1488" height="690" rx="26" fill="#0F1722" stroke="#223349" stroke-width="1.5" opacity="0.94"/>
+  <text x="150" y="232" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="1.4">BENCHMARK EXECUTABLE SIZE (MB)</text>
+  <text x="150" y="325" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="750" fill="#D7E2EE" text-anchor="start">Zig</text>
+  <rect x="282" y="286" width="720" height="58" rx="13" fill="url(#zigFill)"/>
+  <text x="1020" y="327" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="30" font-weight="750" fill="#F3F7FB" text-anchor="start">12 MB</text>
+  <text x="150" y="419" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="750" fill="#D7E2EE" text-anchor="start">Blood</text>
+  <rect x="282" y="380" width="474" height="58" rx="13" fill="url(#bloodFill)"/>
+  <text x="774" y="421" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="30" font-weight="750" fill="#F3F7FB" text-anchor="start">7.9 MB</text>
+  <rect x="1160" y="268" width="356" height="170" rx="22" fill="#131F2C" stroke="#273B52" stroke-width="1.5"/>
+  <text x="1188" y="304" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="1.5">EXECUTABLE SIZE</text>
+  <text x="1184" y="369" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="65" font-weight="800" fill="#F3F7FB" text-anchor="start" letter-spacing="-1.5">−34%</text>
+  <text x="1189" y="406" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20.5" font-weight="500" fill="#94A8BD" text-anchor="start">smaller · 3.9 MB saved</text>
+  <line x1="84" y1="468" x2="1516" y2="468" stroke="#24374D" stroke-width="1.4" stroke-linecap="round"/>
+  <text x="86" y="506" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#94A8BD" text-anchor="start" letter-spacing="1.8">AT A GLANCE</text>
+  <rect x="84" y="524" width="704" height="86" rx="16" fill="#131F2C" stroke="#273B52" stroke-width="1.4"/>
+  <text x="108" y="559" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="23.5" font-weight="700" fill="#D7E2EE" text-anchor="start">1 shared C engine archive</text>
+  <text x="108" y="588" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="500" fill="#94A8BD" text-anchor="start">llama.cpp + libmtmd + Metal Kokoro; ~97% of synthesis time is the vocoder</text>
+  <rect x="812" y="524" width="704" height="86" rx="16" fill="#131F2C" stroke="#273B52" stroke-width="1.4"/>
+  <text x="836" y="559" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="23.5" font-weight="700" fill="#D7E2EE" text-anchor="start">Identical chunk lists</text>
+  <text x="836" y="588" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="500" fill="#94A8BD" text-anchor="start">Zig and Blood emit exactly the same chunks on all 4 documents</text>
+  <rect x="84" y="620" width="704" height="86" rx="16" fill="#131F2C" stroke="#273B52" stroke-width="1.4"/>
+  <text x="108" y="655" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="23.5" font-weight="700" fill="#D7E2EE" text-anchor="start">Peak RSS ≈400–470 MB</text>
+  <text x="108" y="684" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="500" fill="#94A8BD" text-anchor="start">both binaries with the model loaded — no memory blow-up</text>
+  <rect x="812" y="620" width="704" height="86" rx="16" fill="#131F2C" stroke="#273B52" stroke-width="1.4"/>
+  <text x="836" y="655" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="23.5" font-weight="700" fill="#D7E2EE" text-anchor="start">No meaningful TTS speed gap</text>
+  <text x="836" y="684" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="500" fill="#94A8BD" text-anchor="start">the Blood front end is viable; session drift is larger than any gap</text>
+  <rect x="84" y="728" width="1432" height="126" rx="18" fill="#131F2C" stroke="#273B52" stroke-width="1.5"/>
+  <rect x="102" y="748" width="5" height="86" rx="2.5" fill="#FFB224"/>
+  <rect x="102" y="790" width="5" height="44" rx="2.5" fill="#FF506E"/>
+  <text x="126" y="779" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="25.5" font-weight="750" fill="#F3F7FB" text-anchor="start">Rewriting the front end doesn't speed up TTS.</text>
+  <text x="126" y="816" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20.5" font-weight="500" fill="#94A8BD" text-anchor="start">~97% is the shared Kokoro engine — speedups belong in engine / Metal kernels, not here.</text>
+  <text x="56" y="926" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#73889E" text-anchor="start">Benchmark executables only: Zig 12 MB vs Blood 7.9 MB (34% smaller, 3.9 MB saved); both link the same C engine archive.</text>
+  <text x="56" y="958" font-family="Inter, 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="500" fill="#73889E" text-anchor="start">Peak RSS with model loaded ≈400–470 MB for both · methods: small/medium 3-run medians, large paired single runs, xlarge single run.</text>
+</svg>

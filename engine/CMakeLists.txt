@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.21)
 # (see ios/build-engine.sh); the deployment target then comes from the caller.
 if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "" FORCE)
+    # Compile Metal shaders for the same minimum OS; otherwise a newer Xcode
+    # toolchain stamps the metallib with the build host's macOS version.
+    set(GGML_METAL_MACOSX_VERSION_MIN "14.0" CACHE STRING "" FORCE)
 endif()
 project(talk_engine C CXX)
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")

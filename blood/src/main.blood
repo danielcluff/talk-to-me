@@ -1,0 +1,3401 @@
+/// Talk to Me's native Blood app.
+///
+/// Every visible element is drawn by Blood's `ui` toolkit: the sidebar,
+/// cards, switches, buttons, text fields, progress bar and scrolling pages.
+/// `bridge.c` only exposes the existing `libtalk` C ABI to Blood.
+namespace talktome
+
+const API_CAP: u64 = 524288u64
+const SELECTION_CAP: u64 = 1048576u64
+
+extern service Bridge {
+    fn btm_start(home: [u8], mut err: [u8]) -> i32 = "btm_start"
+    fn btm_poll_event(mut out: [u8]) -> u64 = "btm_poll_event"
+    fn btm_wake_fd() -> i32 = "btm_wake_fd"
+    fn btm_wake_drain() = "btm_wake_drain"
+    fn btm_call(method: [u8], path: [u8], body: [u8], mut out: [u8]) -> u64 = "btm_call"
+    fn btm_exit() = "btm_exit"
+
+    fn btm_platform_init() -> i32 = "btm_platform_init"
+    fn btm_activate_app() = "btm_activate_app"
+    fn btm_status_init() -> i32 = "btm_status_init"
+    fn btm_status_set(mode: i32, dim: i32) = "btm_status_set"
+    fn btm_app_binary_path(bundle_id: [u8], executable: [u8], mut out: [u8]) -> i64 = "btm_app_binary_path"
+    fn btm_hotkeys_init() -> i32 = "btm_hotkeys_init"
+    fn btm_hotkey_register(id: i32, keycode: u32, mods: u32) -> i32 = "btm_hotkey_register"
+    fn btm_hotkey_unregister(id: i32) = "btm_hotkey_unregister"
+    fn btm_hotkey_pref_get(id: i32) -> i64 = "btm_hotkey_pref_get"
+    fn btm_hotkey_pref_set(id: i32, keycode: u32, mods: u32) = "btm_hotkey_pref_set"
+    fn btm_hotkey_record_start() = "btm_hotkey_record_start"
+    fn btm_hotkey_record_stop() = "btm_hotkey_record_stop"
+    fn btm_hotkey_label(keycode: i32, mods: u32, mut out: [u8]) -> i64 = "btm_hotkey_label"
+    fn btm_run_command_async(tag: i32, argv: [u8]) -> i32 = "btm_run_command_async"
+    fn btm_platform_poll(mut out: [u8]) -> u64 = "btm_platform_poll"
+    fn btm_read_selection(mut out: [u8]) -> u64 = "btm_read_selection"
+    fn btm_resource_path(name: [u8], mut out: [u8]) -> i64 = "btm_resource_path"
+
+    fn btm_permission_accessibility(prompt: i32) -> i32 = "btm_permission_accessibility"
+    fn btm_permission_finder(ask: i32) -> i32 = "btm_permission_finder"
+    fn btm_permission_mic() -> i32 = "btm_permission_mic"
+    fn btm_permission_speech() -> i32 = "btm_permission_speech"
+    fn btm_request_speech_permissions() -> i32 = "btm_request_speech_permissions"
+    fn btm_open_system_settings(anchor: [u8]) -> i32 = "btm_open_system_settings"
+    fn btm_launch_at_login_status() -> i32 = "btm_launch_at_login_status"
+    fn btm_set_launch_at_login(on: i32, mut err: [u8]) -> i32 = "btm_set_launch_at_login"
+
+    fn btm_start_apple_listen(seconds: i32, yes: [u8], no: [u8]) -> i32 = "btm_start_apple_listen"
+    fn btm_start_local_record(seconds: i32) -> i32 = "btm_start_local_record"
+    fn btm_listen_stop() = "btm_listen_stop"
+    fn btm_answer_recorded(mut out: [u8]) -> i64 = "btm_answer_recorded"
+}
+
+// ---------------------------------------------------------------- API shapes
+
+@derive(std.Json)
+priv struct PlayerState {
+    state: str = "idle"
+    app: str = ""
+    label: str = ""
+    index: u64 = 0
+    count: u64 = 0
+    queued: u64 = 0
+    model: str = "kokoro"
+    model_state: str = "unloaded"
+    model_error: str = ""
+}
+
+@derive(std.Json)
+priv struct DownloadState {
+    done: u64 = 0
+    total: u64 = 0
+    active: bool = false
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct DiskFile {
+    name: str = ""
+    size: u64 = 0
+    partial: bool = false
+}
+
+@derive(std.Json)
+priv struct ModelInfo {
+    id: str = ""
+    kind: str = "voice"
+    name: str = ""
+    description: str = ""
+    recommended: bool = false
+    size: u64 = 0
+    installed: bool = false
+    active: bool = false
+    loaded: bool = false
+    dir: str = ""
+    disk_bytes: u64 = 0
+    partial_bytes: u64 = 0
+    files: Vec<DiskFile> = []
+    download: Option<DownloadState> = .None
+}
+
+@derive(std.Json)
+priv struct ModelList {
+    models: Vec<ModelInfo> = []
+}
+
+@derive(std.Json)
+priv struct VoiceInfo {
+    name: str = ""
+    accent: str = ""
+    gender: str = ""
+    default: bool = false
+}
+
+@derive(std.Json)
+priv struct VoiceList {
+    model: str = ""
+    voices: Vec<VoiceInfo> = []
+}
+
+@derive(std.Json)
+priv struct JobInfo {
+    id: u64 = 0
+    app: str = ""
+    label: str = ""
+    preview: str = ""
+    chunks: u64 = 0
+    state: str = ""
+    index: Option<u64> = .None
+    finished_ms: u64 = 0
+    has_text: bool = true
+}
+
+@derive(std.Json)
+priv struct JobList {
+    jobs: Vec<JobInfo> = []
+}
+
+@derive(std.Json)
+priv struct JobDetail {
+    text: str = ""
+}
+
+@derive(std.Json)
+priv struct DictEntry {
+    from: str = ""
+    to: str = ""
+    case_sensitive: bool = false
+}
+
+@derive(std.Json)
+priv struct BriefingSettings {
+    enabled: bool = false
+    backend: str = "codex"
+    model: str = ""
+    ollama_url: str = "http://127.0.0.1:11434"
+    min_words: u64 = 60
+    timeout_seconds: u64 = 30
+    listen: bool = true
+    listen_seconds: u64 = 4
+    recognizer: str = "apple"
+    yes_words: Vec<str> = []
+    no_words: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct SourceSetting {
+    enabled: bool = true
+    voice: str = ""
+    announce: bool = false
+    brief: bool = true
+}
+
+@derive(std.Json)
+priv struct Settings {
+    model: str = "kokoro"
+    voice: str = ""
+    speed: f64 = 1.0
+    port: u64 = 9932
+    idle_unload_minutes: u64 = 15
+    code_blocks: str = "announce"
+    tables: str = "announce"
+    dedupe_seconds: u64 = 30
+    end_notice: bool = true
+    end_notice_minutes: u64 = 10
+    dictionary: Vec<DictEntry> = []
+    briefing: BriefingSettings = BriefingSettings {}
+    sources: Map<str, SourceSetting> = Map.new()
+    paired_origins: Vec<str> = []
+}
+
+@derive(std.Json, Copy)
+priv struct BriefingStatus {
+    awaiting_answer: bool = false
+}
+
+@derive(std.Json)
+priv struct PairPending {
+    id: u64 = 0
+    origin: str = ""
+    code: str = ""
+}
+
+@derive(std.Json)
+priv struct PairList {
+    pending: Vec<PairPending> = []
+    paired: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct ApiError {
+    error: str = ""
+}
+
+// Patch payloads (None fields omitted by std.Json).
+@derive(std.Json)
+priv struct SettingsPatch {
+    @std.Json(omit_empty: true) voice: Option<str> = .None
+    @std.Json(omit_empty: true) speed: Option<f64> = .None
+    @std.Json(omit_empty: true) code_blocks: Option<str> = .None
+    @std.Json(omit_empty: true) tables: Option<str> = .None
+    @std.Json(omit_empty: true) end_notice: Option<bool> = .None
+    @std.Json(omit_empty: true) end_notice_minutes: Option<u64> = .None
+    @std.Json(omit_empty: true) dedupe_seconds: Option<u64> = .None
+    @std.Json(omit_empty: true) idle_unload_minutes: Option<u64> = .None
+    @std.Json(omit_empty: true) dictionary: Option<Vec<DictEntry>> = .None
+    @std.Json(omit_empty: true) briefing: Option<BriefingPatch> = .None
+    @std.Json(omit_empty: true) sources: Option<Map<str, SourcePatch>> = .None
+}
+
+@derive(std.Json)
+priv struct BriefingPatch {
+    @std.Json(omit_empty: true) enabled: Option<bool> = .None
+    @std.Json(omit_empty: true) backend: Option<str> = .None
+    @std.Json(omit_empty: true) model: Option<str> = .None
+    @std.Json(omit_empty: true) ollama_url: Option<str> = .None
+    @std.Json(omit_empty: true) listen: Option<bool> = .None
+    @std.Json(omit_empty: true) recognizer: Option<str> = .None
+    @std.Json(omit_empty: true) timeout_seconds: Option<u64> = .None
+    @std.Json(omit_empty: true) min_words: Option<u64> = .None
+    @std.Json(omit_empty: true) listen_seconds: Option<u64> = .None
+    @std.Json(omit_empty: true) yes_words: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) no_words: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+priv struct SourcePatch {
+    @std.Json(omit_empty: true) enabled: Option<bool> = .None
+    @std.Json(omit_empty: true) voice: Option<str> = .None
+    @std.Json(omit_empty: true) announce: Option<bool> = .None
+    @std.Json(omit_empty: true) brief: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct SpeakSource {
+    app: str = "menu"
+    label: str = ""
+}
+
+@derive(std.Json)
+priv struct SpeakBody {
+    text: str
+    @std.Json(omit_empty: true) voice: Option<str> = .None
+    policy: str = "interrupt"
+    source: SpeakSource = SpeakSource {}
+}
+
+@derive(std.Json)
+priv struct SpeakFilePath {
+    path: str
+    policy: str = "interrupt"
+    source: SpeakSource = SpeakSource { app: "file", label: "" }
+}
+
+@derive(std.Json)
+priv struct AnswerBody {
+    answer: str
+}
+
+@derive(std.Json)
+priv struct ForgetBody {
+    origin: str
+}
+
+@derive(std.Json)
+priv struct CoreEvent {
+    @std.Json(rename: "type") kind: str = ""
+    index: u64 = 0
+    state: str = ""
+}
+
+@derive(std.Json)
+priv struct PlatformEvent {
+    kind: str = ""
+    app: str = ""
+    mode: str = ""
+    text: str = ""
+    reason: str = ""
+    yes: bool = false
+    cancelled: bool = false
+    cleared: bool = false
+    id: u64 = 0
+    keycode: u64 = 0
+    mods: u64 = 0
+    tag: u32 = 0
+    status: i32 = 0
+    stdout: str = ""
+    stderr: str = ""
+    paths: Vec<str> = []
+    files: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct AnswerReply {
+    transcript: str = ""
+    @std.Json(omit_empty: true) answer: Option<str> = .None
+    @std.Json(omit_empty: true) error: str = ""
+}
+
+@derive(std.Json, Copy)
+priv struct IntegrationStatus {
+    installed: bool = false
+    present: bool = false
+}
+
+@derive(std.Json, Copy)
+priv struct IntegrationStatuses {
+    chatgpt: IntegrationStatus = IntegrationStatus {}
+    claude: IntegrationStatus = IntegrationStatus {}
+    codex: IntegrationStatus = IntegrationStatus {}
+    opencode: IntegrationStatus = IntegrationStatus {}
+    herdr: IntegrationStatus = IntegrationStatus {}
+}
+
+// ---------------------------------------------------------------- app state
+
+@derive(Copy, Eq)
+priv enum Page { Home, General, Models, Voices, Sources, Briefing, Dictionary, History, Shortcuts, Permissions, About }
+
+const PAGE_COUNT: u64 = 11u64
+
+fn page_at(i: u64) -> Page {
+    match i {
+        0u64 => .Home
+        1u64 => .General
+        2u64 => .Models
+        3u64 => .Voices
+        4u64 => .Sources
+        5u64 => .Briefing
+        6u64 => .Dictionary
+        7u64 => .History
+        8u64 => .Shortcuts
+        9u64 => .Permissions
+        _ => .About
+    }
+}
+
+fn page_title(p: Page) -> str {
+    match p {
+        .Home => "Playback"
+        .General => "General"
+        .Models => "Models"
+        .Voices => "Voices"
+        .Sources => "Sources"
+        .Briefing => "Briefing"
+        .Dictionary => "Dictionary"
+        .History => "History"
+        .Shortcuts => "Shortcuts"
+        .Permissions => "Permissions"
+        .About => "About"
+    }
+}
+
+fn page_key(p: Page) -> str {
+    match p {
+        .Home => "nav_home"
+        .General => "nav_general"
+        .Models => "nav_models"
+        .Voices => "nav_voices"
+        .Sources => "nav_sources"
+        .Briefing => "nav_briefing"
+        .Dictionary => "nav_dictionary"
+        .History => "nav_history"
+        .Shortcuts => "nav_shortcuts"
+        .Permissions => "nav_permissions"
+        .About => "nav_about"
+    }
+}
+
+@derive(Copy)
+priv enum Action {
+    Toggle
+    Stop
+    Skip
+    Next
+    ReadClipboard
+    OpenFile
+    SpeakText
+    VoicesRefresh
+    ModelsFolder
+    Refresh
+    PatchCodeBlocks(u64)
+    PatchTables(u64)
+    PatchEndNotice(bool)
+    PatchEndMinutes(i64)
+    PatchDedupe(i64)
+    PatchIdle(i64)
+    PatchSpeed(u64)
+    ModelDownload(u64)
+    ModelCancel(u64)
+    ModelActivate(u64)
+    ModelDeleteConfirm(u64)
+    ModelClean(u64)
+    VoiceUse(u64)
+    VoicePreview(u64)
+    RemoveJob(u64)
+    ReplayJob(u64)
+    CopyJob(u64)
+    ClearHistoryConfirm
+    Answer(bool)
+    DictAdd
+    DictRemove(u64)
+    DictPreview(u64)
+    BriefEnabled(bool)
+    BriefListen(bool)
+    BriefBackend(u64)
+    BriefRecognizer(u64)
+    BriefSaveFields
+    BriefTest
+    BriefWords
+    BriefMinWords(i64)
+    BriefTimeout(i64)
+    BriefListenSeconds(i64)
+    BriefRequestPermissions
+    ReadSelection
+    LastReport
+    SourcesRefresh
+    IntegrationInstall(u64)
+    IntegrationRemove(u64)
+    SourceEnabled(u64, bool)
+    SourceBrief(u64, bool)
+    SourceAnnounce(u64, bool)
+    SourceVoice(u64, u64)
+    PairApprove(u64)
+    PairDeny(u64)
+    ForgetPaired(u64)
+    ShowExtensionFolder
+    ShowVsix
+    InstallEditor(u64)
+    InstallCLI
+    PermissionsRefresh
+    PermissionAction(u64)
+    LaunchAtLogin(bool)
+    StartHotkeyRecord
+    StopHotkeyRecord
+    ResetHotkeys
+    BriefLocalModel(u64)
+    BriefRecognizerModel(u64)
+    CommitSpeed
+    PageEntered(Page)
+    ModelShowDir(u64)
+}
+
+priv enum Msg {
+    Page(Page)
+    Toggle
+    Stop
+    Skip
+    Next
+    ReadClipboard
+    OpenFile
+    SpeakText
+    SayEdit(ui.FieldChange)
+    Refresh
+    CodeBlocks(u64)
+    Tables(u64)
+    EndNotice(bool)
+    EndMinutes(i64)
+    Dedupe(i64)
+    Idle(i64)
+    Speed(u64)
+    ModelDownload(u64)
+    ModelCancel(u64)
+    ModelActivate(u64)
+    ModelDelete(u64)
+    ModelDeleteConfirm(u64)
+    ModelDeleteCancel
+    ModelClean(u64)
+    ShowModelsFolder
+    VoiceUse(u64)
+    VoicePreview(u64)
+    RemoveJob(u64)
+    ReplayJob(u64)
+    CopyJob(u64)
+    ClearHistory
+    ClearHistoryConfirm
+    ClearHistoryCancel
+    Answer(bool)
+    DictFromEdit(ui.FieldChange)
+    DictToEdit(ui.FieldChange)
+    DictCase(bool)
+    DictAdd
+    DictRemove(u64)
+    DictPreview(u64)
+    BriefEnabled(bool)
+    BriefListen(bool)
+    BriefBackend(u64)
+    BriefRecognizer(u64)
+    BriefModelEdit(ui.FieldChange)
+    BriefUrlEdit(ui.FieldChange)
+    BriefYesEdit(ui.FieldChange)
+    BriefNoEdit(ui.FieldChange)
+    BriefSaveFields
+    BriefTest
+    BriefWords
+    BriefMinWords(i64)
+    BriefTimeout(i64)
+    BriefListenSeconds(i64)
+    BriefRequestPermissions
+    ReadSelection
+    LastReport
+    SourcesRefresh
+    IntegrationInstall(u64)
+    IntegrationRemove(u64)
+    SourceEnabled(u64, bool)
+    SourceBrief(u64, bool)
+    SourceAnnounce(u64, bool)
+    SourceVoiceMenu(u64)
+    SourceVoice(u64, u64)
+    PairApprove(u64)
+    PairDeny(u64)
+    ForgetPaired(u64)
+    ShowExtensionFolder
+    ShowVsix
+    InstallEditor(u64)
+    InstallCLI
+    PermissionsRefresh
+    PermissionAction(u64)
+    LaunchAtLogin(bool)
+    QuickPanel
+    HidePanel
+    OpenSettings
+    StartHotkeyRecord
+    StopHotkeyRecord
+    HotkeyRecord(u64)
+    HotkeysReset
+    SpeedValue(f32)
+    ModelShowDir(u64)
+    BriefLocalModelMenu
+    BriefLocalModel(u64)
+    BriefRecognizerMenu
+    BriefRecognizerChoice(u64)
+    Hotkey(u32)
+    Quit
+}
+
+@derive(Copy)
+priv struct HotkeyBinding {
+    id: u32 = 0
+    keycode: u32 = 0
+    mods: u32 = 0
+}
+
+priv struct State {
+    page: Page = .Home
+    player: PlayerState = PlayerState {}
+    models: Vec<ModelInfo> = []
+    voices: Vec<VoiceInfo> = []
+    jobs: Vec<JobInfo> = []
+    settings: Settings = Settings {}
+    awaiting_answer: bool = false
+    paired: Vec<str> = []
+    pending_pair_id: Option<u64> = .None
+    pending_pair_origin: str = ""
+    pending_pair_code: str = ""
+    start_error: str = ""
+    notice: str = ""
+    say_text: ui.TextField = ui.TextField {}
+    dict_from: ui.TextField = ui.TextField {}
+    dict_to: ui.TextField = ui.TextField {}
+    dict_case: bool = false
+    brief_model: ui.TextField = ui.TextField {}
+    brief_url: ui.TextField = ui.TextField {}
+    brief_yes: ui.TextField = ui.TextField {}
+    brief_no: ui.TextField = ui.TextField {}
+    brief_fields_ready: bool = false
+    brief_synced_model: str = ""
+    brief_synced_url: str = ""
+    brief_synced_yes: str = ""
+    brief_synced_no: str = ""
+    open_brief_local: bool = false
+    open_recognizer: bool = false
+    summary_status: str = ""
+    hotkeys: Vec<HotkeyBinding> = []
+    hotkey_labels: Vec<str> = []
+    recording_hotkey: Option<u64> = .None
+    editor_vscode: str = ""
+    editor_cursor: str = ""
+    source_busy: bool = false
+    source_job_tag: u32 = 0
+    source_job_index: u64 = 0
+    source_job_install: bool = false
+    speed_dirty: bool = false
+    speed_commit_ns: u64 = 0u64
+    integrations: IntegrationStatuses = IntegrationStatuses {}
+    integration_msg: str = ""
+    access_ok: bool = false
+    finder_status: i32 = 2i32
+    mic_status: i32 = 0i32
+    speech_status: i32 = 0i32
+    login_enabled: bool = false
+    open_source_voice: Option<u64> = .None
+    panel_visible: bool = false
+    window_visible: bool = false
+    quit_requested: bool = false
+    cli_installed: bool = false
+    cli_path: str = ""
+    listening: bool = false
+    ask_seconds: u64 = 4u64
+    voices_loaded: bool = false
+    confirm_delete: Option<u64> = .None
+    confirm_clear_history: bool = false
+    pending: Option<Action> = .None
+}
+
+// ---------------------------------------------------------------- bridge
+
+priv struct ApiResult {
+    status: u32
+    body: str
+    ok: bool
+}
+
+fn api(method: str, path: str, body: str, mut buf: std.bytes.Bytes) -> ApiResult needs { Bridge } {
+    let slice = buf.slice_mut(0, API_CAP)
+    let packed = Bridge.btm_call(method, path, body, mut slice)
+    let status = (packed >> 32u64).to_u32()
+    let total = packed & 0xffffffffu64
+    let n = if total < API_CAP { total } else { API_CAP }
+    let text = std.text.from_utf8_slice(slice[0..n]) ?? ""
+    ApiResult {
+        status
+        body: move text
+        ok: status >= 200u32 && status < 300u32
+    }
+}
+
+fn error_text(res: ApiResult) -> str {
+    let e = try { std.json.decode<ApiError>(res.body)? } catch { std.json.Bad { .. } => ApiError {} }
+    if e.error.len() > 0u64 { e.error } else { "Request failed (${res.status})" }
+}
+
+fn refresh_player(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let res = api("GET", "/v1/player", "", mut buf)
+    if !res.ok { return }
+    let parsed: Option<PlayerState> = try { .Some(std.json.decode<PlayerState>(res.body)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) { s.player = move v }
+}
+
+fn refresh_models(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let res = api("GET", "/v1/models", "", mut buf)
+    if !res.ok { return }
+    let parsed: Option<ModelList> = try { .Some(std.json.decode<ModelList>(res.body)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) { s.models = move v.models }
+}
+
+fn refresh_jobs(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let res = api("GET", "/v1/jobs", "", mut buf)
+    if !res.ok { return }
+    let parsed: Option<JobList> = try { .Some(std.json.decode<JobList>(res.body)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) { s.jobs = move v.jobs }
+}
+
+fn refresh_settings(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let res = api("GET", "/v1/settings", "", mut buf)
+    if !res.ok { return }
+    let parsed: Option<Settings> = try { .Some(std.json.decode<Settings>(res.body)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) {
+        s.settings = move v
+        let cur_model = s.settings.briefing.model.clone()
+        let cur_url = s.settings.briefing.ollama_url.clone()
+        let cur_yes = join_words(s.settings.briefing.yes_words)
+        let cur_no = join_words(s.settings.briefing.no_words)
+        if !s.brief_fields_ready || cur_model != s.brief_synced_model {
+            s.brief_model.value = cur_model.clone()
+            s.brief_synced_model = cur_model
+        }
+        if !s.brief_fields_ready || cur_url != s.brief_synced_url {
+            s.brief_url.value = cur_url.clone()
+            s.brief_synced_url = cur_url
+        }
+        if !s.brief_fields_ready || cur_yes != s.brief_synced_yes {
+            s.brief_yes.value = cur_yes.clone()
+            s.brief_synced_yes = cur_yes
+        }
+        if !s.brief_fields_ready || cur_no != s.brief_synced_no {
+            s.brief_no.value = cur_no.clone()
+            s.brief_synced_no = cur_no
+        }
+        s.brief_fields_ready = true
+    }
+}
+
+fn refresh_pairing(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let res = api("GET", "/v1/pair", "", mut buf)
+    if !res.ok { return }
+    let parsed: Option<PairList> = try { .Some(std.json.decode<PairList>(res.body)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) {
+        s.paired = move v.paired
+        if v.pending.len() > 0u64 {
+            let p = v.pending[0]
+            s.pending_pair_id = .Some(p.id)
+            s.pending_pair_origin = p.origin.clone()
+            s.pending_pair_code = p.code.clone()
+        } else {
+            s.pending_pair_id = .None
+            s.pending_pair_origin = ""
+            s.pending_pair_code = ""
+        }
+    }
+}
+
+fn refresh_briefing(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let res = api("GET", "/v1/briefing/status", "", mut buf)
+    if !res.ok { return }
+    let parsed: Option<BriefingStatus> = try { .Some(std.json.decode<BriefingStatus>(res.body)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) { s.awaiting_answer = v.awaiting_answer }
+}
+
+fn refresh_voices(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let res = api("GET", "/v1/voices", "", mut buf)
+    if !res.ok {
+        s.voices_loaded = true
+        if res.status == 503u32 { s.notice = "Voices load once the voice model is ready." }
+        return
+    }
+    let parsed: Option<VoiceList> = try { .Some(std.json.decode<VoiceList>(res.body)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) {
+        s.voices = move v.voices
+        s.voices_loaded = true
+    }
+}
+
+fn refresh_monitor(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    refresh_player(mut s, mut buf)
+    refresh_models(mut s, mut buf)
+    refresh_jobs(mut s, mut buf)
+    refresh_settings(mut s, mut buf)
+    refresh_briefing(mut s, mut buf)
+    refresh_pairing(mut s, mut buf)
+    refresh_permissions(mut s)
+}
+
+fn refresh_all(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    refresh_monitor(mut s, mut buf)
+}
+
+fn has_active_download(s: State) -> bool {
+    for i in 0..s.models.len() {
+        let m = s.models[i]
+        if m.download is .Some(d) && d.active { return true }
+    }
+    false
+}
+
+fn min_u64(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+fn ms_until(deadline_ns: u64, now_ns: u64) -> u64 {
+    if deadline_ns <= now_ns { 0u64 } else {
+        let ms = (deadline_ns - now_ns + 999_999u64) / 1_000_000u64
+        if ms == 0u64 { 1u64 } else { ms }
+    }
+}
+
+fn refresh_permissions(mut s: State) needs { Bridge } {
+    s.access_ok = Bridge.btm_permission_accessibility(0i32) == 1i32
+    s.finder_status = Bridge.btm_permission_finder(0i32)
+    s.mic_status = Bridge.btm_permission_mic()
+    s.speech_status = Bridge.btm_permission_speech()
+    s.login_enabled = Bridge.btm_launch_at_login_status() == 1i32
+}
+
+fn join_words(words: Vec<str>) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..words.len() {
+        if i > 0u64 { b.push_str(", ") }
+        b.push_str(words[i])
+    }
+    b.to_str() ?? ""
+}
+
+fn split_words(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split(raw, ",") {
+        let p = part.trim().lower()
+        if p.len() > 0u64 { out.push(p) }
+    }
+    out
+}
+
+fn resource_path(name: str, mut scratch: std.bytes.Bytes) -> str needs { Bridge } {
+    let slice = scratch.slice_mut(0, 1024u64)
+    let n = Bridge.btm_resource_path(name, mut slice)
+    if n <= 0i64 { return "" }
+    std.text.from_utf8_slice(slice[0..n.to_u64()]) ?? ""
+}
+
+fn support_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    "${home}/Library/Application Support/TalkToMe"
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { _ => false }
+}
+
+fn app_cli_path(mut scratch: std.bytes.Bytes) -> str needs { Bridge, std.sys.Process, std.sys.Fs } {
+    let resource = resource_path("talktome", mut scratch)
+    if resource.len() > 0u64 { return resource }
+    let exe = try { std.sys.Process.self_path()? } catch { _ => "" }
+    if exe.len() > 0u64 {
+        let dir = try { std.path.parent(exe)? } catch { _ => "" }
+        if dir.len() > 0u64 {
+            let path = std.path.join(dir, "talktome")
+            if file_exists(path) { return path }
+        }
+    }
+    ""
+}
+
+fn run_capture(program: str, args: Vec<str>, timeout_ns: u64) -> std.sys.Output needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i].clone()) }
+    if timeout_ns > 0u64 { std.sys.timeout(mut cmd, timeout_ns) }
+    let res: Option<std.sys.Output> = try { .Some(std.sys.Process.run_status(cmd)?) } catch { std.sys.IoError { .. } => .None }
+    match res {
+        .Some(out) => out
+        .None => std.sys.Output { status: std.sys.Exit.Code { code: 127u8 }, stdout: "", stderr: "" }
+    }
+}
+
+fn exit_ok(out: std.sys.Output) -> bool {
+    match out.status {
+        std.sys.Exit.Code { code } => code == 0u8
+        _ => false
+    }
+}
+
+fn run_talktome(args: Vec<str>, mut scratch: std.bytes.Bytes) -> std.sys.Output needs { Bridge, std.sys.Process, std.sys.Fs } {
+    let cli = app_cli_path(mut scratch)
+    if cli.len() == 0u64 {
+        return std.sys.Output { status: std.sys.Exit.Code { code: 127u8 }, stdout: "", stderr: "talktome is missing from this app bundle" }
+    }
+    let argv: Vec<str> = []
+    for i in 0..args.len() { argv.push(args[i].clone()) }
+    run_capture(cli, argv, 20_000_000_000u64)
+}
+
+fn refresh_integrations(mut s: State, mut scratch: std.bytes.Bytes) needs { Bridge, std.sys.Process, std.sys.Fs } {
+    let args: Vec<str> = ["integrations", "--json"]
+    let out = run_talktome(args, mut scratch)
+    if !exit_ok(out) {
+        s.integration_msg = if out.stderr.trim().len() > 0u64 { out.stderr.trim() } else { "Could not read integration status." }
+        return
+    }
+    let parsed: Option<IntegrationStatuses> = try { .Some(std.json.decode<IntegrationStatuses>(out.stdout)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(v) { s.integrations = move v }
+}
+
+fn start_command_async(tag: u32, program: str, args: Vec<str>) -> bool needs { Bridge } {
+    let raw = std.bytes.Bytes.new()
+    raw.push_str(program)
+    raw.push_byte(0u8)
+    for i in 0..args.len() {
+        raw.push_str(args[i])
+        raw.push_byte(0u8)
+    }
+    let view: [u8] = raw.view_of()
+    Bridge.btm_run_command_async(tag.to_i32(), view) == 0i32
+}
+
+fn start_integrations_refresh(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge, std.sys.Process, std.sys.Fs } {
+    if s.source_busy { return }
+    let cli = app_cli_path(mut buf)
+    if cli.len() == 0u64 {
+        s.integration_msg = "talktome is missing from this app bundle."
+        return
+    }
+    let args: Vec<str> = ["integrations", "--json"]
+    if start_command_async(0u32, cli, args) {
+        s.source_busy = true
+        s.source_job_tag = 0u32
+    } else {
+        s.integration_msg = "Could not start integration status check."
+    }
+}
+
+fn handle_command_done(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Bytes) needs { Bridge, std.sys.Process, std.sys.Fs } {
+    let tag = ev.tag
+    if tag == 0u32 {
+        s.source_busy = false
+        if ev.status == 0i32 {
+            let parsed: Option<IntegrationStatuses> = try { .Some(std.json.decode<IntegrationStatuses>(ev.stdout)?) } catch { std.json.Bad { .. } => .None }
+            if move parsed is .Some(v) {
+                s.integrations = move v
+            } else {
+                s.integration_msg = "Could not read integration status."
+            }
+        } else {
+            let why = if ev.stderr.trim().len() > 0u64 { ev.stderr.trim().clone() }
+                else if ev.stdout.trim().len() > 0u64 { ev.stdout.trim().clone() }
+                else { "status check failed" }
+            s.integration_msg = why
+        }
+    } else if tag == 1u32 {
+        let i = s.source_job_index
+        let name = integration_name(i).clone()
+        if ev.status == 0i32 {
+            let out = ev.stdout.trim()
+            s.integration_msg = if out.len() > 0u64 { out.clone() } else if s.source_job_install { "${name}: installed" } else { "${name}: removed" }
+        } else {
+            let why = if ev.stderr.trim().len() > 0u64 { ev.stderr.trim().clone() }
+                else if ev.stdout.trim().len() > 0u64 { ev.stdout.trim().clone() }
+                else { "install failed" }
+            s.integration_msg = "${name}: ${why}"
+        }
+        s.notice = s.integration_msg.clone()
+        s.source_busy = false
+        start_integrations_refresh(mut s, mut buf)
+    } else if tag == 2u32 {
+        let name = if s.source_job_index == 0u64 { "Visual Studio Code" } else { "Cursor" }
+        if ev.status == 0i32 {
+            s.integration_msg = "Installed in ${name}. Reload your editor window to use the file menu."
+        } else {
+            let why = if ev.stderr.trim().len() > 0u64 { ev.stderr.trim().clone() }
+                else if ev.stdout.trim().len() > 0u64 { ev.stdout.trim().clone() }
+                else { "install failed" }
+            s.integration_msg = "${name} couldn’t install the extension. ${why}"
+        }
+        s.notice = s.integration_msg.clone()
+        s.source_busy = false
+    }
+}
+
+fn source_key(i: u64) -> str {
+    match i {
+        0u64 => "claude-code"
+        1u64 => "codex"
+        2u64 => "opencode"
+        3u64 => "herdr"
+        _ => "browser"
+    }
+}
+
+fn source_name_for_index(i: u64) -> str {
+    match i {
+        0u64 => "Claude Code"
+        1u64 => "Codex"
+        2u64 => "OpenCode"
+        3u64 => "herdr"
+        _ => "Browser"
+    }
+}
+
+fn source_setting(s: State, index: u64) -> SourceSetting {
+    let key = source_key(index)
+    try { s.settings.sources.get(key)?.clone() } catch { std.NotFound { .. } => SourceSetting {} }
+}
+
+fn integration_target(i: u64) -> str {
+    match i {
+        0u64 => "chatgpt"
+        1u64 => "claude"
+        2u64 => "codex"
+        3u64 => "opencode"
+        _ => "herdr"
+    }
+}
+
+fn integration_name(i: u64) -> str {
+    match i {
+        0u64 => "ChatGPT Desktop"
+        1u64 => "Claude Code"
+        2u64 => "Codex"
+        3u64 => "OpenCode"
+        _ => "herdr"
+    }
+}
+
+fn integration_status(s: State, i: u64) -> IntegrationStatus {
+    match i {
+        0u64 => s.integrations.chatgpt
+        1u64 => s.integrations.claude
+        2u64 => s.integrations.codex
+        3u64 => s.integrations.opencode
+        _ => s.integrations.herdr
+    }
+}
+
+fn integration_source_index(i: u64) -> u64 {
+    match i {
+        1u64 => 0u64
+        2u64 => 1u64
+        3u64 => 2u64
+        _ => 3u64
+    }
+}
+
+fn patch_source(mut s: State, index: u64, patch: SourcePatch, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let m: Map<str, SourcePatch> = Map.new()
+    m.insert(source_key(index).clone(), patch.clone())
+    patch_settings(SettingsPatch { sources: .Some(m) }, mut s, mut buf)
+}
+
+fn apply_file_policy(path: str, first: bool, app: str, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let body = std.json.encode(SpeakFilePath {
+        path: path.clone()
+        policy: if first { "interrupt" } else { "queue" }
+        source: SpeakSource { app: app.clone(), label: "" }
+    })
+    let res = api("POST", "/v1/speak/file", body, mut buf)
+    if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
+}
+
+fn read_file_list(paths: Vec<str>, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let total = paths.len()
+    let readable: Vec<str> = []
+    for i in 0..total {
+        let path = paths[i]
+        let name = (try { std.path.file_name(path)? } catch { _ => "" }).lower()
+        let ext = (try { std.path.extension(path)? } catch { _ => "" }).lower()
+        let env = name == ".env" || name.starts_with(".env.")
+        let ok = if env { total == 1u64 } else { ext == "md" || ext == "markdown" || ext == "txt" || ext == "text" }
+        if ok { readable.push(path.clone()) }
+    }
+    if readable.len() == 0u64 {
+        s.notice = "Choose Markdown or text files, or a single .env file."
+        return
+    }
+    for i in 0..readable.len() {
+        apply_file_policy(readable[i], i == 0u64, "file", mut s, mut buf)
+    }
+    refresh_player(mut s, mut buf)
+}
+
+// ---------------------------------------------------------------- actions
+
+fn patch_settings(patch: SettingsPatch, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let body = std.json.encode(patch)
+    let res = api("PATCH", "/v1/settings", body, mut buf)
+    if !res.ok { s.notice = error_text(res) } else { refresh_settings(mut s, mut buf) }
+}
+
+fn speak_to(text: str, voice: Option<str>, app: str, label: str, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    let own_voice: Option<str> = match voice {
+        .Some(v) => .Some(v.clone())
+        .None => .None
+    }
+    let body = std.json.encode(SpeakBody {
+        text: text.clone()
+        voice: own_voice
+        policy: "interrupt"
+        source: SpeakSource { app: app.clone(), label: label.clone() }
+    })
+    let res = api("POST", "/v1/speak", body, mut buf)
+    if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
+}
+
+fn speak_text(text: str, voice: Option<str>, app: str, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    speak_to(text, voice, app, "", mut s, mut buf)
+}
+
+fn adjust_u64(val: u64, delta: i64, lo: u64, hi: u64) -> u64 {
+    let next: i64 = val.to_i64() + delta
+    let lo_i: i64 = lo.to_i64()
+    let hi_i: i64 = hi.to_i64()
+    if next < lo_i { lo }
+    else if next > hi_i { hi }
+    else { next.to_u64() }
+}
+
+fn option_eq_u64(opt: Option<u64>, v: u64) -> bool {
+    match opt {
+        .Some(x) => x == v
+        .None => false
+    }
+}
+
+fn pending_pair_id(s: State) -> u64 {
+    match s.pending_pair_id {
+        .Some(id) => id
+        .None => 0u64
+    }
+}
+
+fn voice_choice(s: State, name: str) -> Option<u64> {
+    if name.len() == 0u64 { return .Some(0u64) }
+    for i in 0..s.voices.len() {
+        if s.voices[i].name == name { return .Some(i + 1u64) }
+    }
+    .None
+}
+
+fn permission_label(status: i32, granted_only: bool) -> str {
+    if status == 3i32 { "Granted" }
+    else if status == 2i32 { "Denied" }
+    else if status == 1i32 { "Restricted" }
+    else if status == 0i32 { if granted_only { "Not granted" } else { "Not asked yet" } }
+    else { "Unknown" }
+}
+
+fn speed_value(i: u64) -> f64 {
+    match i {
+        0u64 => 0.75
+        1u64 => 1.0
+        2u64 => 1.25
+        3u64 => 1.5
+        _ => 1.0
+    }
+}
+
+fn speed_index(speed: f64) -> u64 {
+    if speed < 0.9 { 0u64 }
+    else if speed < 1.1 { 1u64 }
+    else if speed < 1.4 { 2u64 }
+    else { 3u64 }
+}
+
+fn code_blocks_index(v: str) -> u64 {
+    if v == "skip" { 1u64 } else if v == "read" { 2u64 } else { 0u64 }
+}
+
+fn code_blocks_name(i: u64) -> str {
+    if i == 1u64 { "skip" } else if i == 2u64 { "read" } else { "announce" }
+}
+
+fn backend_index(v: str) -> u64 {
+    if v == "claude" { 1u64 }
+    else if v == "opencode" { 2u64 }
+    else if v == "ollama" { 3u64 }
+    else if v == "local" { 4u64 }
+    else { 0u64 }
+}
+
+fn backend_name(i: u64) -> str {
+    if i == 1u64 { "claude" }
+    else if i == 2u64 { "opencode" }
+    else if i == 3u64 { "ollama" }
+    else if i == 4u64 { "local" }
+    else { "codex" }
+}
+
+fn recognizer_index(v: str) -> u64 {
+    if v == "apple" || v.len() == 0u64 { 0u64 } else { 1u64 }
+}
+
+fn recognizer_name(i: u64) -> str {
+    if i == 0u64 { "apple" } else { "local" }
+}
+
+fn model_size_mb(size: u64) -> u64 {
+    (size + 999_999u64) / 1_000_000u64
+}
+
+fn has_installed_voice(s: State) -> bool {
+    for i in 0..s.models.len() {
+        if s.models[i].kind == "voice" && s.models[i].installed { return true }
+    }
+    false
+}
+
+fn default_hotkey(id: u32) -> HotkeyBinding {
+    match id {
+        1u32 => HotkeyBinding { id: 1u32, keycode: 35u32, mods: 6u32 }
+        2u32 => HotkeyBinding { id: 2u32, keycode: 7u32, mods: 6u32 }
+        3u32 => HotkeyBinding { id: 3u32, keycode: 45u32, mods: 6u32 }
+        4u32 => HotkeyBinding { id: 4u32, keycode: 8u32, mods: 6u32 }
+        5u32 => HotkeyBinding { id: 5u32, keycode: 15u32, mods: 6u32 }
+        6u32 => HotkeyBinding { id: 6u32, keycode: 17u32, mods: 6u32 }
+        _ => HotkeyBinding { id: 7u32, keycode: 0xFFFFu32, mods: 0u32 }
+    }
+}
+
+fn hotkey_title(id: u32) -> str {
+    match id {
+        1u32 => "Pause / resume"
+        2u32 => "Stop and clear the queue"
+        3u32 => "Skip to the next item"
+        4u32 => "Read clipboard"
+        5u32 => "Read selection (also answers Yes to a briefing)"
+        6u32 => "Show / hide the quick panel"
+        _ => "Read last full report"
+    }
+}
+
+fn hotkey_label(keycode: u32, mods: u32) -> str needs { Bridge } {
+    let b = std.bytes.Bytes.zeroed(96u64)
+    let slice = b.slice_mut(0, 96u64)
+    let n = Bridge.btm_hotkey_label(keycode.to_i32(), mods, mut slice)
+    if n <= 0i64 { return "Not set" }
+    std.text.from_utf8_slice(slice[0..n.to_u64()]) ?? "Not set"
+}
+
+fn init_hotkeys(mut s: State) needs { Bridge } {
+    let _ = Bridge.btm_hotkeys_init()
+    for i in 0..7u64 {
+        let id = (i + 1u64).to_u32()
+        let def = default_hotkey(id)
+        let pref = Bridge.btm_hotkey_pref_get(id.to_i32())
+        let b = if pref >= 0i64 {
+            let raw = pref.to_u64()
+            HotkeyBinding { id, keycode: (raw & 0xFFFFu64).to_u32(), mods: ((raw >> 16u64) & 0xFFFFu64).to_u32() }
+        } else {
+            def
+        }
+        s.hotkeys.push(b)
+        let _ = Bridge.btm_hotkey_register(id.to_i32(), b.keycode, b.mods)
+        s.hotkey_labels.push(hotkey_label(b.keycode, b.mods))
+    }
+}
+
+fn set_hotkey(mut s: State, id: u32, keycode: u32, mods: u32) needs { Bridge } {
+    for i in 0..s.hotkeys.len() {
+        if s.hotkeys[i].id == id {
+            let old = s.hotkeys[i]
+            let ok = Bridge.btm_hotkey_register(id.to_i32(), keycode, mods)
+            if ok == 0i32 {
+                let _ = Bridge.btm_hotkey_register(id.to_i32(), old.keycode, old.mods)
+                s.notice = "That shortcut is already in use by another app."
+                return
+            }
+            let next = HotkeyBinding { id, keycode, mods }
+            s.hotkeys[i] = next
+            Bridge.btm_hotkey_pref_set(id.to_i32(), keycode, mods)
+            s.hotkey_labels[i] = hotkey_label(keycode, mods)
+            if keycode == 0xFFFFu32 {
+                s.notice = "Cleared ${hotkey_title(id)}."
+            } else {
+                s.notice = "${hotkey_title(id)}: ${s.hotkey_labels[i]}"
+            }
+            return
+        }
+    }
+}
+
+fn reset_hotkeys(mut s: State) needs { Bridge } {
+    for i in 0..s.hotkeys.len() {
+        let b = default_hotkey(s.hotkeys[i].id)
+        let _ = Bridge.btm_hotkey_register(b.id.to_i32(), b.keycode, b.mods)
+        s.hotkeys[i] = b
+        Bridge.btm_hotkey_pref_set(b.id.to_i32(), b.keycode, b.mods)
+        s.hotkey_labels[i] = hotkey_label(b.keycode, b.mods)
+    }
+}
+
+fn refresh_editor_paths(mut s: State, mut scratch: std.bytes.Bytes) needs { Bridge } {
+    let slice = scratch.slice_mut(0, 1024u64)
+    let n1 = Bridge.btm_app_binary_path("com.microsoft.VSCode", "code", mut slice)
+    s.editor_vscode = if n1 > 0i64 { std.text.from_utf8_slice(slice[0..n1.to_u64()]) ?? "" } else { "" }
+    let slice2 = scratch.slice_mut(0, 1024u64)
+    let n2 = Bridge.btm_app_binary_path("com.todesktop.230313mzl4w4u92", "cursor", mut slice2)
+    s.editor_cursor = if n2 > 0i64 { std.text.from_utf8_slice(slice2[0..n2.to_u64()]) ?? "" } else { "" }
+}
+
+fn voice_display_name(name: str) -> str {
+    let parts = std.text.split(name, "_")
+    if parts.len() <= 1u64 { return name.clone() }
+    let first = parts[0u64]
+    let rest = if first.len() == 2u64 { parts[1u64].clone() } else { first.clone() }
+    let bs: [u8] = rest
+    if bs.len() == 0u64 { return rest }
+    let out = std.bytes.Bytes.new()
+    let c0 = if bs[0u64] >= 97u8 && bs[0u64] <= 122u8 { bs[0u64] - 32u8 } else { bs[0u64] }
+    out.push_byte(c0)
+    if bs.len() > 1u64 { out.push_bytes(bs[1u64..bs.len()]) }
+    out.to_str() ?? rest
+}
+
+fn capitalize_state(state: str) -> str {
+    if state.len() == 0u64 { return "" }
+    let bs: [u8] = state
+    if bs[0u64] < 97u8 || bs[0u64] > 122u8 { return state.clone() }
+    let out = std.bytes.Bytes.new()
+    out.push_byte(bs[0u64] - 32u8)
+    if bs.len() > 1u64 { out.push_bytes(bs[1u64..bs.len()]) }
+    out.to_str() ?? state.clone()
+}
+
+fn refresh_cli_status(mut s: State, mut scratch: std.bytes.Bytes) needs { Bridge, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let cli = app_cli_path(mut scratch)
+    s.cli_path = if cli.len() > 0u64 { cli } else { "talktome is missing from this app bundle" }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let dst = "${home}/.local/bin/talktome"
+    s.cli_installed = file_exists(dst)
+}
+
+fn shell_quote(raw: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("'")
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c == 39u8 { b.push_str("'\\''") } else { b.push_byte(c) }
+    }
+    b.push_str("'")
+    b.to_str() ?? "''"
+}
+
+fn source_browser_folder(mut scratch: std.bytes.Bytes) -> str needs { Bridge, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let support = "${home}/Library/Application Support/TalkToMe/browser-extension"
+    let src = resource_path("integrations/browser", mut scratch)
+    if src.len() > 0u64 {
+        let script = "mkdir -p ${shell_quote(support)} && find ${shell_quote(support)} -mindepth 1 -maxdepth 1 -exec rm -rf {} + && cp -R ${shell_quote(src)}/. ${shell_quote(support)}/"
+        let _ = run_capture("/bin/sh", ["-c", script], 10_000_000_000u64)
+        return support
+    }
+    let exe = try { std.sys.Process.self_path()? } catch { _ => "" }
+    if exe.len() > 0u64 {
+        let dir = try { std.path.parent(exe)? } catch { _ => "" }
+        if dir.len() > 2u64 {
+            let root = try { std.path.parent(dir)? } catch { _ => "" }
+            if root.len() > 0u64 {
+                let dev = std.path.join(root, "share/talk-to-me/integrations/browser")
+                if file_exists(dev) {
+                    let script = "mkdir -p ${shell_quote(support)} && find ${shell_quote(support)} -mindepth 1 -maxdepth 1 -exec rm -rf {} + && cp -R ${shell_quote(dev)}/. ${shell_quote(support)}/"
+                    let _ = run_capture("/bin/sh", ["-c", script], 10_000_000_000u64)
+                    return support
+                }
+            }
+        }
+    }
+    support
+}
+
+fn vsix_path(mut scratch: std.bytes.Bytes) -> str needs { Bridge, std.sys.Process, std.sys.Fs } {
+    let res = resource_path("talk-to-me.vsix", mut scratch)
+    if res.len() > 0u64 { return res }
+    let exe = try { std.sys.Process.self_path()? } catch { _ => "" }
+    if exe.len() > 0u64 {
+        let dir = try { std.path.parent(exe)? } catch { _ => "" }
+        if dir.len() > 0u64 {
+            let root = try { std.path.parent(dir)? } catch { _ => "" }
+            if root.len() > 0u64 {
+                let dev = std.path.join(root, "talk-to-me.vsix")
+                if file_exists(dev) { return dev }
+            }
+        }
+    }
+    ""
+}
+
+fn editor_cli(index: u64) -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let rel = if index == 0u64 { "Visual Studio Code.app/Contents/Resources/app/bin/code" } else { "Cursor.app/Contents/Resources/app/bin/cursor" }
+    let system = "/Applications/${rel}"
+    if file_exists(system) { return system }
+    let user = "${home}/Applications/${rel}"
+    if file_exists(user) { return user }
+    ""
+}
+
+fn brief_patch_settings(patch: BriefingPatch, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+    patch_settings(SettingsPatch { briefing: .Some(patch.clone()) }, mut s, mut buf)
+}
+
+fn perform_read_selection(mut s: State, mut buf: std.bytes.Bytes, mut sel: std.bytes.Bytes) needs { Bridge } {
+    if s.awaiting_answer {
+        let body = std.json.encode(AnswerBody { answer: "yes" })
+        let _ = api("POST", "/v1/briefing/answer", body, mut buf)
+        refresh_briefing(mut s, mut buf)
+        refresh_player(mut s, mut buf)
+        return
+    }
+    let slice = sel.slice_mut(0, SELECTION_CAP)
+    let n = Bridge.btm_read_selection(mut slice)
+    if n == 0u64 {
+        s.notice = "Selection is too large to read."
+        return
+    }
+    let raw = std.text.from_utf8_slice(slice[0..n]) ?? ""
+    let parsed: Option<PlatformEvent> = try { .Some(std.json.decode<PlatformEvent>(raw)?) } catch { std.json.Bad { .. } => .None }
+    if move parsed is .Some(ev) {
+        if ev.kind == "selection" && ev.mode == "text" && ev.text.len() > 0u64 {
+            speak_to(ev.text, .None, "selection", ev.app, mut s, mut buf)
+            refresh_player(mut s, mut buf)
+        } else if ev.kind == "selection" && ev.mode == "files" && ev.files.len() > 0u64 {
+            read_file_list(ev.files, mut s, mut buf)
+        } else if ev.reason == "accessibility" {
+            s.notice = "Allow Accessibility in System Settings → Privacy & Security → Accessibility to read selected text."
+        } else {
+            s.notice = "No text is selected."
+        }
+    }
+}
+
+fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.bytes.Bytes, sh: ui.Window) needs { Bridge, ui.WindowHost, ui.desktop.Host, std.sys.Env, std.sys.Process, std.sys.Fs } {
+    match act {
+        .Refresh => {
+            refresh_monitor(mut s, mut buf)
+            refresh_cli_status(mut s, mut buf)
+            if s.page is .Sources {
+                refresh_editor_paths(mut s, mut buf)
+                start_integrations_refresh(mut s, mut buf)
+            }
+        }
+        .Toggle => { let _ = api("POST", "/v1/player/toggle", "", mut buf); refresh_player(mut s, mut buf) }
+        .Stop => { let _ = api("POST", "/v1/player/stop", "", mut buf); refresh_player(mut s, mut buf) }
+        .Skip => { let _ = api("POST", "/v1/player/skip", "", mut buf); refresh_player(mut s, mut buf) }
+        .Next => { let _ = api("POST", "/v1/player/next", "", mut buf); refresh_player(mut s, mut buf) }
+        .ReadClipboard => {
+            if sh.clipboard_read() is .Some(txt) {
+                if txt.len() > 0u64 {
+                    speak_text(txt, .None, "clipboard", mut s, mut buf)
+                    refresh_player(mut s, mut buf)
+                } else {
+                    s.notice = "Clipboard has no text."
+                }
+            } else {
+                s.notice = "Clipboard has no text."
+            }
+        }
+        .SpeakText => {
+            if s.say_text.value.len() > 0u64 {
+                let txt = s.say_text.value.clone()
+                speak_text(txt, .None, "menu", mut s, mut buf)
+                s.say_text = ui.TextField {}
+                refresh_player(mut s, mut buf)
+            }
+        }
+        .OpenFile => {
+            let exts: Vec<str> = ["md", "markdown", "txt", "text", "env"]
+            let picked = try { ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                title: .Some("Open File")
+                allowed_extensions: exts
+            })? } catch { _ => { s.notice = "Could not open the file dialog."; Option<Vec<str>>.None } }
+            if move picked is .Some(paths) {
+                if paths.len() > 0u64 {
+                    let body = std.json.encode(SpeakFilePath {
+                        path: paths[0].clone()
+                        policy: "interrupt"
+                        source: SpeakSource { app: "file", label: "" }
+                    })
+                    let res = api("POST", "/v1/speak/file", body, mut buf)
+                    if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
+                    refresh_player(mut s, mut buf)
+                }
+            }
+        }
+        .VoicesRefresh => refresh_voices(mut s, mut buf)
+        .ModelsFolder => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            let dir = "${home}/Library/Application Support/TalkToMe/models"
+            let _ = try { ui.desktop.reveal_file(dir)? } catch { _ => { s.notice = "Could not reveal the models folder." } }
+        }
+        .PatchCodeBlocks(i) => patch_settings(SettingsPatch { code_blocks: .Some(code_blocks_name(i)) }, mut s, mut buf)
+        .PatchTables(i) => patch_settings(SettingsPatch { tables: .Some(code_blocks_name(i)) }, mut s, mut buf)
+        .PatchEndNotice(v) => patch_settings(SettingsPatch { end_notice: .Some(v) }, mut s, mut buf)
+        .PatchEndMinutes(d) => {
+            let next = adjust_u64(s.settings.end_notice_minutes, d, 1u64, 240u64)
+            patch_settings(SettingsPatch { end_notice_minutes: .Some(next) }, mut s, mut buf)
+        }
+        .PatchDedupe(d) => {
+            let next = adjust_u64(s.settings.dedupe_seconds, d, 0u64, 3600u64)
+            patch_settings(SettingsPatch { dedupe_seconds: .Some(next) }, mut s, mut buf)
+        }
+        .PatchIdle(d) => {
+            let next = adjust_u64(s.settings.idle_unload_minutes, d, 0u64, 1440u64)
+            patch_settings(SettingsPatch { idle_unload_minutes: .Some(next) }, mut s, mut buf)
+        }
+        .PatchSpeed(i) => patch_settings(SettingsPatch { speed: .Some(speed_value(i)) }, mut s, mut buf)
+        .ModelDownload(i) => {
+            if i < s.models.len() {
+                let id = s.models[i].id.clone()
+                let res = api("POST", "/v1/models/${id}/download", "{}", mut buf)
+                if !res.ok { s.notice = error_text(res) }
+                refresh_models(mut s, mut buf)
+            }
+        }
+        .ModelCancel(i) => {
+            if i < s.models.len() {
+                let id = s.models[i].id.clone()
+                let _ = api("POST", "/v1/models/${id}/cancel", "{}", mut buf)
+                refresh_models(mut s, mut buf)
+            }
+        }
+        .ModelActivate(i) => {
+            if i < s.models.len() {
+                let id = s.models[i].id.clone()
+                let res = api("POST", "/v1/models/${id}/activate", "{}", mut buf)
+                if !res.ok { s.notice = error_text(res) }
+                s.voices_loaded = false
+                refresh_all(mut s, mut buf)
+            }
+        }
+        .ModelDeleteConfirm(i) => {
+            if i < s.models.len() {
+                let id = s.models[i].id.clone()
+                let res = api("DELETE", "/v1/models/${id}", "", mut buf)
+                if !res.ok { s.notice = error_text(res) }
+                s.voices_loaded = false
+                refresh_all(mut s, mut buf)
+            }
+        }
+        .ModelClean(i) => {
+            if i < s.models.len() {
+                let id = s.models[i].id.clone()
+                let res = api("POST", "/v1/models/${id}/clean", "{}", mut buf)
+                if !res.ok { s.notice = error_text(res) }
+                refresh_models(mut s, mut buf)
+            }
+        }
+        .VoiceUse(i) => {
+            if i < s.voices.len() {
+                let name = s.voices[i].name.clone()
+                patch_settings(SettingsPatch { voice: .Some(name) }, mut s, mut buf)
+                refresh_player(mut s, mut buf)
+            }
+        }
+        .VoicePreview(i) => {
+            if i < s.voices.len() {
+                let name = s.voices[i].name.clone()
+                let display = voice_display_name(name)
+                let text = "Hi, I'm ${display}. This is how I sound when I read to you."
+                speak_text(text, .Some(name), "preview", mut s, mut buf)
+            }
+        }
+        .RemoveJob(id) => {
+            let _ = api("DELETE", "/v1/jobs/${id}", "", mut buf)
+            refresh_jobs(mut s, mut buf)
+            refresh_player(mut s, mut buf)
+        }
+        .ReplayJob(id) => {
+            let res = api("POST", "/v1/jobs/${id}/replay", "{}", mut buf)
+            if !res.ok { s.notice = error_text(res) }
+            refresh_player(mut s, mut buf)
+        }
+        .CopyJob(id) => {
+            let res = api("GET", "/v1/jobs/${id}", "", mut buf)
+            if res.ok {
+                let d = try { std.json.decode<JobDetail>(res.body)? } catch { std.json.Bad { .. } => JobDetail {} }
+                if d.text.len() > 0u64 {
+                    if sh.clipboard_write(d.text) { s.notice = "Copied text." } else { s.notice = "Could not copy." }
+                }
+            } else {
+                s.notice = error_text(res)
+            }
+        }
+        .ClearHistoryConfirm => {
+            let _ = api("DELETE", "/v1/history", "", mut buf)
+            refresh_jobs(mut s, mut buf)
+        }
+        .Answer(yes) => {
+            let body = std.json.encode(AnswerBody { answer: if yes { "yes" } else { "no" } })
+            let _ = api("POST", "/v1/briefing/answer", body, mut buf)
+            refresh_briefing(mut s, mut buf)
+            refresh_player(mut s, mut buf)
+        }
+        .DictAdd => {
+            let from = s.dict_from.value.trim()
+            let to = s.dict_to.value.trim()
+            if from.len() == 0u64 || to.len() == 0u64 {
+                s.notice = "Enter both spellings to add a word."
+            } else {
+                let entries: Vec<DictEntry> = []
+                let needle = from.lower()
+                for i in 0..s.settings.dictionary.len() {
+                    let e = s.settings.dictionary[i]
+                    if e.from.lower() != needle {
+                        entries.push(DictEntry {
+                            from: e.from.clone()
+                            to: e.to.clone()
+                            case_sensitive: e.case_sensitive
+                        })
+                    }
+                }
+                entries.push(DictEntry {
+                    from: from.clone()
+                    to: to.clone()
+                    case_sensitive: s.dict_case
+                })
+                patch_settings(SettingsPatch { dictionary: .Some(entries) }, mut s, mut buf)
+                s.dict_from = ui.TextField {}
+                s.dict_to = ui.TextField {}
+                s.dict_case = false
+                s.notice = "Added ${from} → ${to}."
+            }
+        }
+        .DictRemove(i) => {
+            if i < s.settings.dictionary.len() {
+                let entries = s.settings.dictionary.clone()
+                let _ = try { entries.remove(i)? } catch { NotFound {} => DictEntry {} }
+                patch_settings(SettingsPatch { dictionary: .Some(entries) }, mut s, mut buf)
+            }
+        }
+        .DictPreview(i) => {
+            if i < s.settings.dictionary.len() {
+                let from = s.settings.dictionary[i].from.clone()
+                speak_text("${from}.", .None, "preview", mut s, mut buf)
+            }
+        }
+        .BriefEnabled(v) => {
+            patch_settings(SettingsPatch { briefing: .Some(BriefingPatch { enabled: .Some(v) }) }, mut s, mut buf)
+        }
+        .BriefListen(v) => {
+            patch_settings(SettingsPatch { briefing: .Some(BriefingPatch { listen: .Some(v) }) }, mut s, mut buf)
+        }
+        .BriefBackend(i) => {
+            patch_settings(SettingsPatch { briefing: .Some(BriefingPatch {
+                backend: .Some(backend_name(i))
+                model: .Some("")
+            }) }, mut s, mut buf)
+        }
+        .BriefRecognizer(i) => {
+            if i == 0u64 {
+                patch_settings(SettingsPatch { briefing: .Some(BriefingPatch { recognizer: .Some("apple") }) }, mut s, mut buf)
+            } else {
+                let found: Option<str> = .None
+                for k in 0..s.models.len() {
+                    if s.models[k].kind == "listening" && s.models[k].installed {
+                        found = .Some(s.models[k].id.clone())
+                        break
+                    }
+                }
+                if found is .Some(id) {
+                    patch_settings(SettingsPatch { briefing: .Some(BriefingPatch { recognizer: .Some(id.clone()) }) }, mut s, mut buf)
+                } else {
+                    s.notice = "No local listening model is installed yet."
+                }
+            }
+        }
+        .BriefSaveFields => {
+            let model = s.brief_model.value.trim().clone()
+            let url = s.brief_url.value.trim().clone()
+            patch_settings(SettingsPatch { briefing: .Some(BriefingPatch {
+                model: .Some(model)
+                ollama_url: .Some(url)
+            }) }, mut s, mut buf)
+            s.notice = "Briefing settings saved."
+        }
+        .BriefTest => {
+            let res = api("POST", "/v1/briefing/test", "{}", mut buf)
+            if !res.ok { s.notice = error_text(res) } else { s.notice = "Test report queued." }
+            refresh_player(mut s, mut buf)
+        }
+        .BriefWords => {
+            let yes = split_words(s.brief_yes.value)
+            let no = split_words(s.brief_no.value)
+            brief_patch_settings(BriefingPatch { yes_words: .Some(yes), no_words: .Some(no) }, mut s, mut buf)
+            s.notice = "Answer words saved."
+        }
+        .BriefMinWords(d) => {
+            let next = adjust_u64(s.settings.briefing.min_words, d, 20u64, 400u64)
+            brief_patch_settings(BriefingPatch { min_words: .Some(next) }, mut s, mut buf)
+        }
+        .BriefTimeout(d) => {
+            let next = adjust_u64(s.settings.briefing.timeout_seconds, d, 5u64, 120u64)
+            brief_patch_settings(BriefingPatch { timeout_seconds: .Some(next) }, mut s, mut buf)
+        }
+        .BriefListenSeconds(d) => {
+            let next = adjust_u64(s.settings.briefing.listen_seconds, d, 2u64, 8u64)
+            brief_patch_settings(BriefingPatch { listen_seconds: .Some(next) }, mut s, mut buf)
+        }
+        .BriefRequestPermissions => {
+            let _ = Bridge.btm_request_speech_permissions()
+            s.notice = "macOS will ask for Microphone and Speech Recognition access."
+            refresh_permissions(mut s)
+        }
+        .ReadSelection => perform_read_selection(mut s, mut buf, mut sel)
+        .LastReport => {
+            let res = api("POST", "/v1/briefing/last", "{}", mut buf)
+            if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
+            refresh_player(mut s, mut buf)
+        }
+        .SourcesRefresh => {
+            refresh_voices(mut s, mut buf)
+            refresh_pairing(mut s, mut buf)
+            refresh_cli_status(mut s, mut buf)
+            refresh_editor_paths(mut s, mut buf)
+            start_integrations_refresh(mut s, mut buf)
+        }
+        .IntegrationInstall(i) => {
+            if s.source_busy {
+                s.notice = "An install is already running."
+            } else {
+                let cli = app_cli_path(mut buf)
+                if cli.len() == 0u64 {
+                    s.integration_msg = "talktome is missing from this app bundle."
+                } else {
+                    let args: Vec<str> = ["install", integration_target(i)]
+                    if start_command_async(1u32, cli, args) {
+                        s.source_busy = true
+                        s.source_job_tag = 1u32
+                        s.source_job_index = i
+                        s.source_job_install = true
+                        s.integration_msg = "Installing ${integration_name(i)}…"
+                        s.notice = s.integration_msg.clone()
+                    } else {
+                        s.integration_msg = "Could not start the installer."
+                    }
+                }
+            }
+        }
+        .IntegrationRemove(i) => {
+            if s.source_busy {
+                s.notice = "An install is already running."
+            } else {
+                let cli = app_cli_path(mut buf)
+                if cli.len() == 0u64 {
+                    s.integration_msg = "talktome is missing from this app bundle."
+                } else {
+                    let args: Vec<str> = ["uninstall", integration_target(i)]
+                    if start_command_async(1u32, cli, args) {
+                        s.source_busy = true
+                        s.source_job_tag = 1u32
+                        s.source_job_index = i
+                        s.source_job_install = false
+                        s.integration_msg = "Removing ${integration_name(i)}…"
+                        s.notice = s.integration_msg.clone()
+                    } else {
+                        s.integration_msg = "Could not start the uninstaller."
+                    }
+                }
+            }
+        }
+        .SourceEnabled(i, v) => patch_source(mut s, i, SourcePatch { enabled: .Some(v) }, mut buf)
+        .SourceBrief(i, v) => patch_source(mut s, i, SourcePatch { brief: .Some(v) }, mut buf)
+        .SourceAnnounce(i, v) => patch_source(mut s, i, SourcePatch { announce: .Some(v) }, mut buf)
+        .SourceVoice(i, choice) => {
+            let voice = if choice == 0u64 {
+                ""
+            } else if choice - 1u64 < s.voices.len() {
+                s.voices[choice - 1u64].name.clone()
+            } else {
+                ""
+            }
+            patch_source(mut s, i, SourcePatch { voice: .Some(voice) }, mut buf)
+        }
+        .PairApprove(id) => {
+            let res = api("POST", "/v1/pair/${id}/approve", "{}", mut buf)
+            if !res.ok { s.notice = error_text(res) } else { s.notice = "Browser extension approved." }
+            refresh_pairing(mut s, mut buf)
+        }
+        .PairDeny(id) => {
+            let res = api("POST", "/v1/pair/${id}/deny", "{}", mut buf)
+            if !res.ok { s.notice = error_text(res) } else { s.notice = "Browser extension denied." }
+            refresh_pairing(mut s, mut buf)
+        }
+        .ForgetPaired(i) => {
+            if i < s.paired.len() {
+                let origin = s.paired[i].clone()
+                let body = std.json.encode(ForgetBody { origin })
+                let res = api("POST", "/v1/pair/forget", body, mut buf)
+                if !res.ok { s.notice = error_text(res) } else { s.notice = "Removed paired extension." }
+                refresh_pairing(mut s, mut buf)
+            }
+        }
+        .ShowExtensionFolder => {
+            let dir = source_browser_folder(mut buf)
+            let _ = try { ui.desktop.reveal_file(dir)? } catch { _ => { s.notice = "Could not reveal the extension folder." } }
+        }
+        .ShowVsix => {
+            let path = vsix_path(mut buf)
+            if path.len() > 0u64 {
+                let _ = try { ui.desktop.reveal_file(path)? } catch { _ => { s.notice = "Could not reveal the extension package." } }
+            } else {
+                s.notice = "The editor extension is missing from this build."
+            }
+        }
+        .InstallEditor(i) => {
+            if s.source_busy {
+                s.notice = "An install is already running."
+            } else {
+                let discovered = if i == 0u64 { s.editor_vscode.clone() } else { s.editor_cursor.clone() }
+                let program = if discovered.len() > 0u64 { discovered } else { editor_cli(i) }
+                let path = vsix_path(mut buf)
+                if program.len() == 0u64 {
+                    s.integration_msg = if i == 0u64 { "Visual Studio Code was not found on this Mac." } else { "Cursor was not found on this Mac." }
+                    s.notice = s.integration_msg.clone()
+                } else if path.len() == 0u64 {
+                    s.integration_msg = "The editor extension is missing from this build."
+                    s.notice = s.integration_msg.clone()
+                } else {
+                    let args: Vec<str> = ["--install-extension", path]
+                    if start_command_async(2u32, program, args) {
+                        s.source_busy = true
+                        s.source_job_tag = 2u32
+                        s.source_job_index = i
+                        s.integration_msg = "Installing in ${if i == 0u64 { "Visual Studio Code" } else { "Cursor" }}…"
+                        s.notice = s.integration_msg.clone()
+                    } else {
+                        s.integration_msg = "Could not start the editor installer."
+                        s.notice = s.integration_msg.clone()
+                    }
+                }
+            }
+        }
+        .InstallCLI => {
+            let cli = app_cli_path(mut buf)
+            if cli.len() == 0u64 {
+                s.notice = "talktome is missing from this app bundle."
+            } else {
+                let home = std.sys.Env.var("HOME") ?? ""
+                let dir = "${home}/.local/bin"
+                let dst = "${dir}/talktome"
+                let mk = run_capture("/bin/mkdir", ["-p", dir], 5_000_000_000u64)
+                let ln = run_capture("/bin/ln", ["-sf", cli, dst.clone()], 5_000_000_000u64)
+                if exit_ok(mk) && exit_ok(ln) {
+                    s.cli_installed = true
+                    s.notice = "Linked ${dst}"
+                } else {
+                    s.notice = "Could not link talktome into ~/.local/bin."
+                }
+            }
+        }
+        .PermissionsRefresh => refresh_permissions(mut s)
+        .PermissionAction(kind) => {
+            if kind == 0u64 {
+                let _ = Bridge.btm_permission_accessibility(1i32)
+                let _ = Bridge.btm_open_system_settings("Privacy_Accessibility")
+            } else if kind == 1u64 {
+                let status = Bridge.btm_permission_finder(1i32)
+                if status != 0i32 { let _ = Bridge.btm_open_system_settings("Privacy_Automation") }
+            } else {
+                let _ = Bridge.btm_request_speech_permissions()
+                let _ = Bridge.btm_open_system_settings("Privacy_Microphone")
+            }
+            refresh_permissions(mut s)
+        }
+        .LaunchAtLogin(v) => {
+            let err_buf = std.bytes.Bytes.zeroed(512u64)
+            let err_slice = err_buf.slice_mut(0, 512u64)
+            let rc = Bridge.btm_set_launch_at_login(if v { 1i32 } else { 0i32 }, mut err_slice)
+            if rc != 0i32 {
+                s.notice = std.text.from_utf8_slice(err_slice) ?? "Could not change Launch at Login."
+            } else {
+                s.notice = if v { "Talk to Me will open at login." } else { "Launch at Login turned off." }
+            }
+            refresh_permissions(mut s)
+        }
+        .StartHotkeyRecord => {
+            let _ = Bridge.btm_hotkey_record_start()
+        }
+        .StopHotkeyRecord => {
+            Bridge.btm_hotkey_record_stop()
+            s.recording_hotkey = .None
+        }
+        .ResetHotkeys => {
+            Bridge.btm_hotkey_record_stop()
+            s.recording_hotkey = .None
+            reset_hotkeys(mut s)
+            s.notice = "Shortcuts reset to defaults."
+        }
+        .BriefLocalModel(choice) => {
+            let k = 0u64
+            let found: Option<str> = .None
+            for i in 0..s.models.len() {
+                let m = s.models[i]
+                if m.kind == "summary" && m.installed {
+                    if k == choice { found = .Some(m.id.clone()); break }
+                    k += 1u64
+                }
+            }
+            s.open_brief_local = false
+            if found is .Some(id) {
+                brief_patch_settings(BriefingPatch { backend: .Some("local"), model: .Some(id.clone()) }, mut s, mut buf)
+            }
+        }
+        .BriefRecognizerModel(choice) => {
+            s.open_recognizer = false
+            if choice == 0u64 {
+                brief_patch_settings(BriefingPatch { recognizer: .Some("apple") }, mut s, mut buf)
+            } else {
+                let k = 1u64
+                let found: Option<str> = .None
+                for i in 0..s.models.len() {
+                    let m = s.models[i]
+                    if m.kind == "listening" && m.installed {
+                        if k == choice { found = .Some(m.id.clone()); break }
+                        k += 1u64
+                    }
+                }
+                if found is .Some(id) {
+                    brief_patch_settings(BriefingPatch { recognizer: .Some(id.clone()) }, mut s, mut buf)
+                } else {
+                    s.notice = "No local listening model is installed yet."
+                }
+            }
+        }
+        .CommitSpeed => {
+            patch_settings(SettingsPatch { speed: .Some(s.settings.speed) }, mut s, mut buf)
+        }
+        .PageEntered(p) => {
+            match p {
+                .Home => {
+                    refresh_player(mut s, mut buf)
+                    refresh_jobs(mut s, mut buf)
+                    refresh_briefing(mut s, mut buf)
+                }
+                .General => {
+                    refresh_settings(mut s, mut buf)
+                    refresh_permissions(mut s)
+                    refresh_cli_status(mut s, mut buf)
+                }
+                .Models => {
+                    refresh_models(mut s, mut buf)
+                    refresh_settings(mut s, mut buf)
+                }
+                .Voices => {
+                    refresh_settings(mut s, mut buf)
+                    if !s.voices_loaded { refresh_voices(mut s, mut buf) }
+                }
+                .Briefing => {
+                    refresh_settings(mut s, mut buf)
+                    refresh_models(mut s, mut buf)
+                }
+                .Dictionary => refresh_settings(mut s, mut buf)
+                .History => refresh_jobs(mut s, mut buf)
+                .Shortcuts => {}
+                .Permissions => refresh_permissions(mut s)
+                .About => {}
+                .Sources => {
+                    refresh_settings(mut s, mut buf)
+                    refresh_voices(mut s, mut buf)
+                    refresh_pairing(mut s, mut buf)
+                    refresh_cli_status(mut s, mut buf)
+                    refresh_editor_paths(mut s, mut buf)
+                    start_integrations_refresh(mut s, mut buf)
+                }
+            }
+        }
+        .ModelShowDir(i) => {
+            if i < s.models.len() {
+                let dir = s.models[i].dir.clone()
+                if dir.len() > 0u64 {
+                    let _ = try { ui.desktop.reveal_file(dir)? } catch { _ => { s.notice = "Could not reveal the model folder." } }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+
+fn source_name(app: str) -> str {
+    if app == "claude-code" { "Claude" }
+    else if app == "codex" { "Codex" }
+    else if app == "opencode" { "OpenCode" }
+    else if app == "cli" { "Terminal" }
+    else if app == "file" { "File" }
+    else if app == "menu" { "Talk to Me" }
+    else if app == "clipboard" { "Clipboard" }
+    else if app == "selection" { "Selection" }
+    else if app == "history" { "History" }
+    else if app == "browser" { "Browser" }
+    else if app == "herdr" { "herdr" }
+    else if app == "preview" { "Preview" }
+    else if app.len() == 0u64 { "" }
+    else { app.clone() }
+}
+
+fn state_summary(s: State) -> str {
+    if s.awaiting_answer {
+        if s.listening { return "Want the full report? Listening…" }
+        return "Want the full report?"
+    }
+    if s.player.state == "playing" {
+        let who = source_name(s.player.app)
+        if s.player.label.len() > 0u64 { return "Speaking: ${who} · ${s.player.label}" }
+        return "Speaking: ${who}"
+    }
+    if s.player.state == "paused" { return "Paused" }
+    if s.summary_status.len() > 0u64 && s.player.state == "idle" { return "Summarizing…" }
+    if s.player.model_state == "loading" { return "Loading voice model…" }
+    if s.player.model_state == "failed" { return "Model error: ${s.player.model_error}" }
+    "Idle"
+}
+
+fn player_active(s: State) -> bool {
+    s.player.state == "playing" || s.player.state == "paused"
+}
+
+fn refresh_badge(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
+    let st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(t.muted) })
+    v.text("status", state_summary(s), st)
+    if s.player.model_state == "loaded" && s.player.model.len() > 0u64 {
+        let m = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.subtle) })
+        v.text("model", "Model: ${s.player.model}", m)
+    }
+}
+
+fn stepper(mut v: ui.View<Msg>, key: str, label: str, value: str, move dec: Msg, move inc: Msg, t: ui.Theme) {
+    let label_st = v.style(ui.Style { color: .Some(t.text) })
+    let value_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    v.row(key, ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0 }, { mut v =>
+        v.text("label", label, label_st)
+        v.space()
+        ui.kit.button(mut v, "dec", "−", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, dec)
+        v.text("value", value, value_st)
+        ui.kit.button(mut v, "inc", "+", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, inc)
+    })
+}
+
+fn card(theme: ui.tokens.Theme, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    ui.kit.card(mut v, key, 16.0, 10.0, 12.0, theme, body)
+}
+
+fn page_home(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let big_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_MEDIUM), color: .Some(t.text) })
+
+    v.text("title", "Playback", title_st)
+    v.text("subtitle", "Local text-to-speech for your apps and agents. Everything runs on this Mac.", muted_st)
+
+    if s.start_error.len() > 0u64 {
+        card(.Dark, mut v, "start_error", |mut v| {
+            let err_st = v.style(ui.Style { color: .Some(ui.Color.srgb(255u8, 110u8, 110u8, 1.0)) })
+            v.text("err", s.start_error, err_st)
+        })
+    }
+    if s.awaiting_answer {
+        card(.Dark, mut v, "answer", |mut v| {
+            v.text("q", "Want the full report?", big_st)
+            let hint = if s.listening { "Listening for yes or no… You can also answer below or press ⌥⇧R." } else { "Answer here, press ⌥⇧R, or use Yes and No." }
+            v.text("hint", hint, muted_st)
+            v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                ui.kit.button(mut v, "yes", "Yes, Read It", ui.kit.ButtonStyle { kind: .Primary }, .Dark, Msg.Answer(true))
+                ui.kit.button(mut v, "no", "No", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.Answer(false))
+                v.space()
+                if s.settings.briefing.enabled {
+                    ui.kit.button(mut v, "last", "Read Last Full Report", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, Msg.LastReport)
+                }
+            })
+        })
+    }
+
+    card(.Dark, mut v, "now", |mut v| {
+        v.text("status", state_summary(s), big_st)
+        let pct: f32 = if s.player.count > 0u64 {
+            ((s.player.index + 1u64).to_f32() / s.player.count.to_f32()).clamp(0.0, 1.0)
+        } else { 0.0 }
+        ui.kit.progress_bar(mut v, "progress", pct, 0.0, .Dark)
+        let detail = if player_active(s) {
+            "Chunk ${s.player.index + 1u64} of ${s.player.count} · ${s.player.queued} queued"
+        } else { "${s.player.queued} queued" }
+        v.text("detail", detail, muted_st)
+        v.row("transport", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
+            ui.kit.button(mut v, "toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, disabled: !player_active(s) }, .Dark, Msg.Toggle)
+            ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, disabled: !player_active(s) }, .Dark, Msg.Stop)
+            ui.kit.button(mut v, "skip", "Skip", ui.kit.ButtonStyle { kind: .Secondary, disabled: !player_active(s) }, .Dark, Msg.Skip)
+            ui.kit.button(mut v, "next", "Next Chunk", ui.kit.ButtonStyle { kind: .Secondary, disabled: !player_active(s) }, .Dark, Msg.Next)
+        })
+    })
+
+    card(.Dark, mut v, "speak", |mut v| {
+        v.text("heading", "Read something", big_st)
+        v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            ui.kit.button(mut v, "selection", "Read Selection", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.ReadSelection)
+            ui.kit.button(mut v, "clipboard", "Read Clipboard", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.ReadClipboard)
+            ui.kit.button(mut v, "file", "Open File…", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.OpenFile)
+        })
+        v.row("say_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            ui.kit.field(mut v, "say", "Type something to read", s.say_text, .Dark, |move c| Msg.SayEdit(move c))
+            ui.kit.button(mut v, "speak", "Speak", ui.kit.ButtonStyle { kind: .Secondary, disabled: s.say_text.value.len() == 0u64 }, .Dark, Msg.SpeakText)
+        })
+    })
+
+    let queued = s.jobs.filter { j => j.state == "queued" }
+    card(.Dark, mut v, "queue", |mut v| {
+        v.text("heading", "Queue (${queued.len()})", big_st)
+        if queued.len() == 0u64 {
+            v.text("empty", "Nothing queued.", muted_st)
+        } else {
+            for i in 0..queued.len() {
+                let j = queued[i]
+                v.row_ix(i, ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0 }, { mut v =>
+                    let who = source_name(j.app)
+                    let name = if who.len() > 0u64 { "${who}: ${j.preview}" } else { j.preview }
+                    let row_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+                    v.text("name", name, row_st)
+                    v.space()
+                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.RemoveJob(j.id))
+                })
+            }
+        }
+    })
+
+    if s.notice.len() > 0u64 {
+        let notice_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+        v.text("notice", s.notice, notice_st)
+    }
+}
+
+fn page_general(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+
+    v.text("title", "General", title_st)
+    v.text("subtitle", "How Talk to Me reads and runs.", muted_st)
+
+    let modes: [str; 3] = ["Announce", "Skip", "Read"]
+    card(.Dark, mut v, "reading", |mut v| {
+        v.text("heading", "Reading", heading_st)
+        v.row("code_blocks", ui.Box.hug(), { mut v =>
+            v.text("label", "Code blocks", muted_st)
+            v.space()
+            ui.kit.segments(mut v, "code_seg", modes, code_blocks_index(s.settings.code_blocks), 250.0, .Dark, |i| Msg.CodeBlocks(i))
+        })
+        v.row("tables", ui.Box.hug(), { mut v =>
+            v.text("label", "Tables", muted_st)
+            v.space()
+            ui.kit.segments(mut v, "table_seg", modes, code_blocks_index(s.settings.tables), 250.0, .Dark, |i| Msg.Tables(i))
+        })
+        ui.kit.divider_h(mut v, "dv1", .Dark)
+        ui.kit.switch(mut v, "end_notice", "Say “End of document” after long reads", s.settings.end_notice, Msg.EndNotice(!s.settings.end_notice), .Dark)
+        stepper(mut v, "end_minutes", "Long read threshold (minutes)", "${s.settings.end_notice_minutes}", Msg.EndMinutes(-1), Msg.EndMinutes(1), t)
+    })
+
+    card(.Dark, mut v, "speed", |mut v| {
+        v.text("heading", "Voice", heading_st)
+        v.row("speed_row", ui.Box.hug(), { mut v =>
+            v.text("label", "Speaking speed", muted_st)
+            v.space()
+            ui.kit.slider(mut v, "speed_slider", "Speaking speed", s.settings.speed.to_f32(), ui.kit.SliderSpec { min: 0.5, max: 2.0, step: 0.1, width: 240.0 }, .Dark, |next| Msg.SpeedValue(next))
+            v.text("speed_val", speed_text(s.settings.speed), muted_st)
+        })
+        stepper(mut v, "idle_row", "Unload model after idle (minutes, 0 = never)", "${s.settings.idle_unload_minutes}", Msg.Idle(-5), Msg.Idle(5), t)
+        stepper(mut v, "dedupe_row", "Drop identical repeats within (seconds)", "${s.settings.dedupe_seconds}", Msg.Dedupe(-5), Msg.Dedupe(5), t)
+    })
+
+    card(.Dark, mut v, "app", |mut v| {
+        v.text("heading", "App", heading_st)
+        ui.kit.switch(mut v, "login", "Launch at login", s.login_enabled, Msg.LaunchAtLogin(!s.login_enabled), .Dark)
+        v.text("about", "This native app is drawn with Blood's own UI toolkit. Models and settings live in ~/Library/Application Support/TalkToMe.", muted_st)
+        ui.kit.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.Refresh)
+    })
+
+    card(.Dark, mut v, "cli", |mut v| {
+        v.text("heading", "Command line", heading_st)
+        v.text("cli_desc", "The talktome command reads files and piped text, and controls playback from a terminal or an agent hook.", muted_st)
+        v.text("cli_path", s.cli_path, muted_st)
+        v.row("cli_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            ui.kit.button(mut v, "install_cli", if s.cli_installed { "Reinstall talktome in ~/.local/bin" } else { "Install talktome in ~/.local/bin" }, ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.InstallCLI)
+            if s.cli_installed { ui.kit.badge(mut v, "cli_ok", "Linked", .Ok, .Dark) }
+        })
+        v.text("api", "API: http://127.0.0.1:${s.settings.port}", muted_st)
+        if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+    })
+}
+
+fn speed_text(v: f64) -> str {
+    let tenths = (v * 10.0).round().to_u64()
+    "${tenths / 10u64}.${tenths % 10u64}×"
+}
+
+fn model_use_label(kind: str) -> str {
+    if kind == "summary" { "Use for Briefings" }
+    else if kind == "listening" { "Use for Listening" }
+    else { "Use This Voice" }
+}
+
+fn model_group_title(kind: str) -> str {
+    if kind == "voice" { "Voices" } else if kind == "summary" { "Summaries" } else { "Listening" }
+}
+
+fn model_group_detail(kind: str) -> str {
+    if kind == "voice" { "The voice that reads to you. One is in use at a time." }
+    else if kind == "summary" { "Optional. Local models for Briefing, if you'd rather not use Codex, Claude Code or OpenCode. Loaded only while summarizing." }
+    else { "Optional. Local speech recognition for answering briefings. Apple's built-in recognizer needs no download." }
+}
+
+fn page_models(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let name_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let desc_st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let err_st = v.style(ui.Style { color: .Some(ui.Color.srgb(255u8, 110u8, 110u8, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let warn_st = v.style(ui.Style { color: .Some(ui.Color.srgb(245u8, 190u8, 90u8, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let mono_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_MONO) })
+
+    v.text("title", "Models", title_st)
+    v.text("subtitle", "Models run on this Mac. Nothing is downloaded until you choose to.", muted_st)
+    v.row("folder_row", ui.Box.hug(), { mut v =>
+        ui.kit.button(mut v, "folder", "Show Models Folder", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ShowModelsFolder)
+        v.space()
+        ui.kit.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.Refresh)
+    })
+
+    if s.models.len() == 0u64 {
+        card(.Dark, mut v, "empty", |mut v| { v.text("none", "No models found yet.", muted_st) })
+    }
+
+    let kinds: [str; 3] = ["voice", "summary", "listening"]
+    for g in 0..3u64 {
+        let kind = kinds[g]
+        let group_title = model_group_title(kind)
+        let group_detail = model_group_detail(kind)
+        v.text("group_${g}", group_title, heading_st)
+        v.text("group_desc_${g}", group_detail, muted_st)
+        for i in 0..s.models.len() {
+            if s.models[i].kind == kind {
+                let m = s.models[i]
+                ui.kit.card(mut v, "model_${i}", 16.0, 8.0, 12.0, .Dark, |mut v| {
+                    v.row("top", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+                        v.text("name", m.name, name_st)
+                        if m.recommended { ui.kit.badge(mut v, "rec", "Default", .Accent, .Dark) }
+                        if m.active { ui.kit.badge(mut v, "active", "In use", .Ok, .Dark) }
+                        else if m.installed { ui.kit.badge(mut v, "installed", "Installed", .Neutral, .Dark) }
+                        v.space()
+                        v.text("size", "${model_size_mb(m.size)} MB", muted_st)
+                    })
+                    v.text("desc", m.description, desc_st)
+                    if m.download is .Some(d) {
+                        if d.active {
+                            let pct: f32 = if d.total > 0u64 { (d.done.to_f32() / d.total.to_f32()).clamp(0.0, 1.0) } else { 0.0 }
+                            ui.kit.progress_bar(mut v, "dl", pct, 0.0, .Dark)
+                            v.row("dl_row", ui.Box.hug(), { mut v =>
+                                v.text("dl_text", "Downloading ${d.done / 1_000_000u64} / ${d.total / 1_000_000u64} MB", muted_st)
+                                v.space()
+                                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelCancel(i))
+                            })
+                        }
+                    }
+                    let asking_delete = match s.confirm_delete {
+                        .Some(di) => di == i
+                        .None => false
+                    }
+                    if asking_delete {
+                        v.text("ask", "Delete ${m.name}?", name_st)
+                        let effect = if m.active && kind == "voice" { " It's the voice in use; Talk to Me switches to another installed voice." }
+                            else if m.active && kind == "summary" { " It's your briefing summarizer; briefings are turned off." }
+                            else if m.active && kind == "listening" { " It's your recognizer; answering switches to Apple's." }
+                            else { "" }
+                        v.text("delete_desc", "This removes ${model_size_mb(if m.disk_bytes > m.size { m.disk_bytes } else { m.size })} MB of files from ${m.dir}. You can download it again later.${effect}", muted_st)
+                        v.row("confirm", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                            v.space()
+                            ui.kit.button(mut v, "no", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelDeleteCancel)
+                            ui.kit.button(mut v, "yes", "Delete", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ModelDeleteConfirm(i))
+                        })
+                    } else {
+                        v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                            let downloading = m.download is .Some(d) && d.active
+                            if downloading {
+                                // cancel button is shown with the progress bar above
+                            } else if !m.installed {
+                                let label = if m.recommended { "Download (Recommended)" } else { "Download" }
+                                ui.kit.button(mut v, "download", label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.ModelDownload(i))
+                            } else {
+                                if m.active {
+                                    v.text("in_use", "In use", muted_st)
+                                } else {
+                                    ui.kit.button(mut v, "use", model_use_label(kind), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelActivate(i))
+                                }
+                                v.space()
+                                ui.kit.button(mut v, "delete", "Delete…", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ModelDelete(i))
+                            }
+                        })
+                        if !m.installed && m.download is .Some(d) && !d.active && d.error.len() > 0u64 {
+                            v.text("dl_err", "Last attempt failed: ${d.error}", err_st)
+                        }
+                    }
+                    if m.installed || m.disk_bytes > 0u64 {
+                        ui.kit.divider_h(mut v, "dir_div", .Dark)
+                        v.row("dir_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+                            v.text("dir", m.dir, mono_st)
+                            v.space()
+                            v.text("disk", "${model_size_mb(m.disk_bytes)} MB on disk", muted_st)
+                            ui.kit.button(mut v, "show_dir", "Show in Finder", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.ModelShowDir(i))
+                        })
+                        if m.partial_bytes > 0u64 && !(m.download is .Some(d) && d.active) {
+                            v.row("partial_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+                                v.text("partial", "Unfinished download: ${model_size_mb(m.partial_bytes)} MB", warn_st)
+                                v.space()
+                                ui.kit.button(mut v, "clean", "Remove", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelClean(i))
+                            })
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    let total_disk = 0u64
+    for i in 0..s.models.len() { total_disk += s.models[i].disk_bytes }
+    v.text("total_disk", "Models use ${model_size_mb(total_disk)} MB on disk.", muted_st)
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+}
+fn page_voices(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let name_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let mono_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_MONO) })
+
+    v.text("title", "Voices", title_st)
+    v.text("subtitle", "Pick the default voice. Preview plays a short sample.", muted_st)
+
+    card(.Dark, mut v, "speed", |mut v| {
+        v.row("speed_row", ui.Box.hug(), { mut v =>
+            v.text("label", "Speaking speed", muted_st)
+            v.space()
+            ui.kit.slider(mut v, "speed_slider", "Speaking speed", s.settings.speed.to_f32(), ui.kit.SliderSpec { min: 0.5, max: 2.0, step: 0.1, width: 280.0 }, .Dark, |next| Msg.SpeedValue(next))
+            v.text("speed_val", speed_text(s.settings.speed), muted_st)
+        })
+    })
+
+    if s.voices.len() == 0u64 {
+        card(.Dark, mut v, "empty", |mut v| {
+            v.text("none", "Download a voice model first to pick a voice.", muted_st)
+            ui.kit.button(mut v, "goto_models", "Go to Models", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.Page(.Models))
+        })
+        return
+    }
+
+    let titles: [str; 5] = ["American · Female", "American · Male", "British · Female", "British · Male", "Voices"]
+    let accents: [str; 5] = ["US", "US", "UK", "UK", ""]
+    let genders: [str; 5] = ["female", "male", "female", "male", ""]
+    for g in 0..5u64 {
+        let accent = accents[g]
+        let gender = genders[g]
+        let title = titles[g]
+        let any = false
+        for i in 0..s.voices.len() {
+            let vo = s.voices[i]
+            if g < 4u64 && vo.accent == accent && vo.gender == gender { any = true }
+            if g == 4u64 && !((vo.accent == "US" || vo.accent == "UK") && (vo.gender == "female" || vo.gender == "male")) { any = true }
+        }
+        if any {
+            v.text("group_${g}", title, heading_st)
+            card(.Dark, mut v, "vg_${g}", |mut v| {
+                for i in 0..s.voices.len() {
+                    let vo = s.voices[i]
+                    let in_group = if g < 4u64 {
+                        vo.accent == accent && vo.gender == gender
+                    } else {
+                        !((vo.accent == "US" || vo.accent == "UK") && (vo.gender == "female" || vo.gender == "male"))
+                    }
+                    if in_group {
+                        v.row_ix(i, ui.Box { h: .Fixed(46.0), align: .Center, gap: 8.0 }, { mut v =>
+                            v.text("name", voice_display_name(vo.name), name_st)
+                            v.text("raw", vo.name, mono_st)
+                            v.text("meta", "${vo.accent} · ${vo.gender}", muted_st)
+                            v.space()
+                            if vo.default { ui.kit.badge(mut v, "cur", "Current", .Accent, .Dark) }
+                            ui.kit.button(mut v, "use", if vo.default { "Selected" } else { "Use" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: vo.default }, .Dark, Msg.VoiceUse(i))
+                            ui.kit.button(mut v, "play", "Preview", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.VoicePreview(i))
+                        })
+                    }
+                }
+            })
+        }
+    }
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+}
+fn summary_choice_index(s: State, model: str) -> Option<u64> {
+    let k = 0u64
+    for i in 0..s.models.len() {
+        let m = s.models[i]
+        if m.kind == "summary" && m.installed {
+            if m.id == model { return .Some(k) }
+            k += 1u64
+        }
+    }
+    .None
+}
+
+fn listening_choice_index(s: State, recognizer: str) -> u64 {
+    if recognizer == "apple" || recognizer.len() == 0u64 { return 0u64 }
+    let k = 1u64
+    for i in 0..s.models.len() {
+        let m = s.models[i]
+        if m.kind == "listening" && m.installed {
+            if m.id == recognizer { return k }
+            k += 1u64
+        }
+    }
+    0u64
+}
+
+fn page_briefing(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let b = s.settings.briefing
+
+    v.text("title", "Briefing", title_st)
+    v.text("subtitle", "Hear a short summary of each agent's report, then answer whether you want the whole thing.", muted_st)
+
+    card(.Dark, mut v, "enable", |mut v| {
+        ui.kit.switch(mut v, "enabled", "Brief me on agent replies", b.enabled, Msg.BriefEnabled(!b.enabled), .Dark)
+        v.text("hint", "Agents' end-of-turn hooks send long replies here; short replies are read in full. Files, selections and browser reads are always read in full.", muted_st)
+    })
+
+    let backends: [str; 5] = ["Codex", "Claude", "OpenCode", "Ollama", "Local"]
+    card(.Dark, mut v, "summarizer", |mut v| {
+        v.text("heading", "Summarizer", heading_st)
+        v.row("backend_row", ui.Box.hug(), { mut v =>
+            v.text("label", "Use", muted_st)
+            v.space()
+            ui.kit.segments(mut v, "backend_seg", backends, backend_index(b.backend), 460.0, .Dark, |i| Msg.BriefBackend(i))
+        })
+        if b.backend == "local" {
+            let opts: Vec<str> = []
+            for i in 0..s.models.len() {
+                let m = s.models[i]
+                if m.kind == "summary" && m.installed { opts.push(m.name.clone()) }
+            }
+            if opts.len() == 0u64 {
+                v.row("no_summary_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                    v.text("no_summary", "No summary model downloaded yet.", muted_st)
+                    ui.kit.button(mut v, "goto_models", "Go to Models", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Models))
+                })
+            } else {
+                v.row("local_row", ui.Box.hug(), { mut v =>
+                    v.text("local_label", "Model", muted_st)
+                    v.space()
+                    let sel = summary_choice_index(s, b.model)
+                    ui.kit.select(mut v, "brief_local_select", "Choose a model", opts.view_of(), sel, s.open_brief_local, .Dark, Msg.BriefLocalModelMenu, |choice| Msg.BriefLocalModel(choice))
+                })
+            }
+        } else if b.backend == "ollama" {
+            v.row("url_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                ui.kit.field(mut v, "brief_model", "Model (empty = default)", s.brief_model, .Dark, |move c| Msg.BriefModelEdit(move c))
+                ui.kit.field(mut v, "brief_url", "Ollama URL", s.brief_url, .Dark, |move c| Msg.BriefUrlEdit(move c))
+            })
+        } else {
+            ui.kit.field(mut v, "brief_model", "Model (empty = tool default)", s.brief_model, .Dark, |move c| Msg.BriefModelEdit(move c))
+        }
+        let privacy = if b.backend == "codex" { "Reports are sent to OpenAI to be summarized." }
+            else if b.backend == "claude" { "Reports are sent to Anthropic to be summarized." }
+            else if b.backend == "opencode" { "Reports are sent to your OpenCode provider to be summarized." }
+            else if b.backend == "ollama" { "Reports are sent to your Ollama server to be summarized." }
+            else { "Reports stay on this Mac." }
+        v.text("privacy", privacy, muted_st)
+        stepper(mut v, "min_words", "Brief replies longer than", "${b.min_words} words", Msg.BriefMinWords(-10), Msg.BriefMinWords(10), t)
+        stepper(mut v, "timeout", "Give up after", "${b.timeout_seconds} s", Msg.BriefTimeout(-5), Msg.BriefTimeout(5), t)
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            if b.backend != "local" {
+                ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.BriefSaveFields)
+            }
+            ui.kit.button(mut v, "test", "Test with a Sample Report", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.BriefTest)
+        })
+        v.text("test_hint", "Summarizes a made-up report and reads the briefing, question included.", muted_st)
+    })
+
+    card(.Dark, mut v, "answering", |mut v| {
+        v.text("heading", "Answering", heading_st)
+        ui.kit.switch(mut v, "listen", "Listen for “yes” or “no” after the question", b.listen, Msg.BriefListen(!b.listen), .Dark)
+        stepper(mut v, "listen_secs", "Listen window", "${b.listen_seconds} s", Msg.BriefListenSeconds(-1), Msg.BriefListenSeconds(1), t)
+        v.row("rec_row", ui.Box.hug(), { mut v =>
+            v.text("label", "Recognizer", muted_st)
+            v.space()
+            let opts: Vec<str> = ["Apple, on this Mac (no download)"]
+            for i in 0..s.models.len() {
+                let m = s.models[i]
+                if m.kind == "listening" && m.installed { opts.push("${m.name} (local)") }
+            }
+            let sel: Option<u64> = .Some(listening_choice_index(s, b.recognizer))
+            ui.kit.select(mut v, "rec_select", "Recognizer", opts.view_of(), sel, s.open_recognizer, .Dark, Msg.BriefRecognizerMenu, |choice| Msg.BriefRecognizerChoice(choice))
+        })
+        v.text("rec_hint", "Local recognizers are downloaded on the Models page, under Listening.", muted_st)
+        v.row("yes_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            ui.kit.field(mut v, "brief_yes", "Yes words (comma separated)", s.brief_yes, .Dark, |move c| Msg.BriefYesEdit(move c))
+            ui.kit.field(mut v, "brief_no", "No words (comma separated)", s.brief_no, .Dark, |move c| Msg.BriefNoEdit(move c))
+            ui.kit.button(mut v, "save_words", "Save Words", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.BriefWords)
+        })
+        let note = if b.listen { "Say “yes” or “no” after the question, or use the Playback page buttons. Silence leaves the report in History and Read Last Full Report." } else { "Answer from the Playback page when the question appears." }
+        v.text("note", note, muted_st)
+        if b.listen && !(s.mic_status == 3i32 && s.speech_status == 3i32) {
+            ui.kit.button(mut v, "allow_voice", "Allow Microphone and Speech Recognition…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.BriefRequestPermissions)
+        }
+    })
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+}
+fn page_dictionary(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+
+    v.text("title", "Dictionary", title_st)
+    v.text("subtitle", "Teach the voice how to say names, acronyms and jargon. Whole words only; code blocks aren't affected.", muted_st)
+
+    card(.Dark, mut v, "add", |mut v| {
+        v.text("heading", "Add or correct a word", heading_st)
+        v.row("fields", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            ui.kit.field(mut v, "from", "Written as (kubectl)", s.dict_from, .Dark, |move c| Msg.DictFromEdit(move c))
+            ui.kit.field(mut v, "to", "Say it as (cube control)", s.dict_to, .Dark, |move c| Msg.DictToEdit(move c))
+        })
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            ui.kit.switch(mut v, "case", "Case sensitive (Aa)", s.dict_case, Msg.DictCase(!s.dict_case), .Dark)
+            v.space()
+            let can_add = s.dict_from.value.trim().len() > 0u64 && s.dict_to.value.trim().len() > 0u64
+            ui.kit.button(mut v, "add", "Add", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !can_add }, .Dark, Msg.DictAdd)
+        })
+    })
+
+    if s.settings.dictionary.len() == 0u64 {
+        card(.Dark, mut v, "empty", |mut v| { v.text("none", "No custom pronunciations yet.", muted_st) })
+    } else {
+        card(.Dark, mut v, "entries", |mut v| {
+            for i in 0..s.settings.dictionary.len() {
+                let e = s.settings.dictionary[i]
+                v.row_ix(i, ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0 }, { mut v =>
+                    v.text("word", "${e.from}  →  ${e.to}", v.style(ui.Style { color: .Some(t.text) }))
+                    if e.case_sensitive { ui.kit.kbd(mut v, "case", "Aa", .Dark) }
+                    v.space()
+                    ui.kit.button(mut v, "play", "Preview", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.DictPreview(i))
+                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.DictRemove(i))
+                })
+            }
+        })
+    }
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+}
+
+fn sentence_count(chunks: u64) -> str {
+    if chunks == 1u64 { "1 sentence" } else { "${chunks} sentences" }
+}
+
+fn page_history(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let name_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(t.text) })
+
+    v.text("title", "History", title_st)
+    v.text("subtitle", "The last 50 things Talk to Me read, kept as text (no audio) across restarts. Replay one or copy its text.", muted_st)
+    let finished = s.jobs.filter { j => j.state != "queued" && j.state != "playing" }
+    v.row("top", ui.Box.hug(), { mut v =>
+        if s.confirm_clear_history {
+            v.text("ask_clear", "Clear all saved history?", muted_st)
+            v.space()
+            ui.kit.button(mut v, "yes_clear", "Clear", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ClearHistoryConfirm)
+            ui.kit.button(mut v, "no_clear", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ClearHistoryCancel)
+        } else {
+            v.space()
+            ui.kit.button(mut v, "clear", "Clear History…", ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled: finished.len() == 0u64 }, .Dark, Msg.ClearHistory)
+        }
+    })
+
+    if finished.len() == 0u64 {
+        card(.Dark, mut v, "empty", |mut v| { v.text("none", "Nothing yet.", muted_st) })
+    }
+    if finished.len() > 0u64 {
+        card(.Dark, mut v, "history_list", |mut v| {
+            for i in 0..finished.len() {
+                let j = finished[i]
+                if i > 0u64 { ui.kit.divider_h(mut v, "hdiv_${i}", .Dark) }
+                v.row("row_${i}", ui.Box { align: .Start, gap: 8.0 }, { mut v =>
+                    v.col("text_${i}", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, { mut v =>
+                        v.row("head_${i}", ui.Box.hug(), { mut v =>
+                            let who = source_name(j.app)
+                            let title = if j.label.len() > 0u64 { "${who} · ${j.label}" } else { who }
+                            v.text("title", title, name_st)
+                            if j.state != "done" { ui.kit.badge(mut v, "state", capitalize_state(j.state), .Neutral, .Dark) }
+                        })
+                        v.text("preview", j.preview, muted_st)
+                        v.text("chunks", sentence_count(j.chunks), muted_st)
+                    })
+                    if j.has_text {
+                        v.col("actions_${i}", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }, { mut v =>
+                            ui.kit.button(mut v, "replay", "Replay", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ReplayJob(j.id))
+                            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.CopyJob(j.id))
+                        })
+                    } else {
+                        v.text("gone", "Text no longer kept", muted_st)
+                    }
+                })
+            }
+        })
+    }
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+}
+
+fn integration_detail(i: u64) -> str {
+    match i {
+        0u64 => "Right-click a local document and choose Open in → Talk to Me. Restart ChatGPT after installing. This leaves your default editor and Codex reply settings unchanged."
+        1u64 => "Right-click a local file path in a Claude conversation or use /read-file followed by its path. The plugin can also speak replies and progress updates."
+        2u64 => "Uses Codex's notify setting (an existing notify program keeps running), plus a skill for speaking mid-task."
+        3u64 => "Speaks replies and adds a Talk to Me panel in OpenCode Desktop. Open it from the + menu and right-click a local file to read it aloud."
+        _ => "The Talk to Me layout adds playback controls and agent alerts. Right-click a local document in Files to read it aloud."
+    }
+}
+
+fn source_controls(s: State, mut v: ui.View<Msg>, index: u64, muted_st: ui.StyleId, allow_brief: bool) {
+    let src = source_setting(s, index)
+    ui.kit.switch(mut v, "enabled", "Read its replies aloud", src.enabled, Msg.SourceEnabled(index, !src.enabled), .Dark)
+    if allow_brief && s.settings.briefing.enabled {
+        ui.kit.switch(mut v, "brief", "Brief me: summarize long replies and offer the full report", src.brief, Msg.SourceBrief(index, !src.brief), .Dark)
+    }
+    let announce_label = if index == 4u64 { "Say its name first" } else { "Say its name first, e.g. “${source_name_for_index(index)}, in my-project.”" }
+    ui.kit.switch(mut v, "announce", announce_label, src.announce, Msg.SourceAnnounce(index, !src.announce), .Dark)
+    v.row("voice_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+        v.text("voice_label", "Voice", muted_st)
+        v.space()
+        let opts: Vec<str> = ["Default voice"]
+        for k in 0..s.voices.len() {
+            let vo = s.voices[k]
+            opts.push("${vo.name} · ${vo.accent} ${vo.gender}")
+        }
+        let sel = voice_choice(s, src.voice)
+        ui.kit.select(mut v, "voice_select", "Default voice", opts.view_of(), sel, option_eq_u64(s.open_source_voice, index), .Dark, Msg.SourceVoiceMenu(index), |choice| Msg.SourceVoice(index, choice))
+    })
+}
+
+fn page_sources(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let body_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let warn_st = v.style(ui.Style { color: .Some(ui.Color.srgb(245u8, 190u8, 90u8, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+
+    v.text("title", "Sources", title_st)
+    v.text("subtitle", "Read local files, agent replies and browser pages aloud.", muted_st)
+    v.text("env_warning", "Local Markdown, text and .env files are read in full. Anyone nearby can hear .env values. Talk to Me leaves them out of previews and History.", warn_st)
+
+    for i in 0..5u64 {
+        let st = integration_status(s, i)
+        let name = integration_name(i)
+        let detail = integration_detail(i)
+        ui.kit.card(mut v, "integration_${i}", 16.0, 8.0, 12.0, .Dark, |mut v| {
+            v.row("head", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+                v.text("name", name, heading_st)
+                if st.installed { ui.kit.badge(mut v, "installed", "Installed", .Ok, .Dark) }
+                v.space()
+                if st.installed {
+                    if i != 2u64 {
+                        ui.kit.button(mut v, "update", "Update", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.IntegrationInstall(i))
+                    }
+                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled: s.source_busy }, .Dark, Msg.IntegrationRemove(i))
+                } else if !st.present {
+                    v.text("missing", "Not found on this Mac", muted_st)
+                } else {
+                    ui.kit.button(mut v, "install", "Install", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.IntegrationInstall(i))
+                }
+            })
+            v.text("detail", detail, muted_st)
+            if i != 0u64 {
+                ui.kit.divider_h(mut v, "div", .Dark)
+                source_controls(s, mut v, integration_source_index(i), muted_st, i != 4u64)
+            }
+        })
+    }
+
+    card(.Dark, mut v, "editor", |mut v| {
+        v.text("heading", "VS Code and Cursor", heading_st)
+        v.text("desc", "Right-click a saved file in Explorer or on its tab and choose Read File with Talk to Me.", muted_st)
+        v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            if s.editor_vscode.len() > 0u64 {
+                ui.kit.button(mut v, "vscode", "Install in VS Code", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.InstallEditor(0))
+            }
+            if s.editor_cursor.len() > 0u64 {
+                ui.kit.button(mut v, "cursor", "Install in Cursor", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.InstallEditor(1))
+            }
+            if s.editor_vscode.len() == 0u64 && s.editor_cursor.len() == 0u64 {
+                v.text("no_editors", "VS Code and Cursor were not found on this Mac.", muted_st)
+            }
+            ui.kit.button(mut v, "vsix", "Show VSIX", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.ShowVsix)
+        })
+        if !s.cli_installed {
+            v.text("cli_hint", "For the editor extension, first install the talktome command on the General page.", muted_st)
+        }
+    })
+
+    card(.Dark, mut v, "browser", |mut v| {
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+            v.text("heading", "Browser", heading_st)
+            if s.paired.len() > 0u64 { ui.kit.badge(mut v, "paired", "Paired", .Ok, .Dark) }
+            v.space()
+            ui.kit.button(mut v, "folder", "Show Extension Folder", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ShowExtensionFolder)
+        })
+        v.text("desc", "Reads pages, selections and ChatGPT or Claude replies through the same queue, highlighting each sentence as it's spoken.", muted_st)
+        v.text("steps", "Install: open chrome://extensions (or Brave, Edge, Arc), turn on Developer mode, click Load unpacked and pick the folder that opens (~/Library/Application Support/TalkToMe/browser-extension). Open the extension's popup and click Connect; Talk to Me asks you to allow it. After an app update, click Show Extension Folder again and reload the extension.", muted_st)
+        for i in 0..s.paired.len() {
+            let origin = s.paired[i]
+            v.row_ix(i, ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+                v.text("origin", origin, body_st)
+                v.space()
+                ui.kit.button(mut v, "forget", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ForgetPaired(i))
+            })
+        }
+        ui.kit.divider_h(mut v, "div", .Dark)
+        source_controls(s, mut v, 4u64, muted_st, false)
+    })
+
+    if s.integration_msg.len() > 0u64 {
+        v.text("integration_msg", s.integration_msg, muted_st)
+    }
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+    v.text("footer", "Install writes to the agent's own config (Codex keeps a backup of config.toml). Restart open agent sessions afterwards.", muted_st)
+}
+
+fn page_permissions(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let row_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.5, ui.FACE_MEDIUM) })
+
+    v.text("title", "Permissions", title_st)
+    v.text("subtitle", "Only needed for Read Selection and for answering briefings by voice.", muted_st)
+
+    let finder_text = if s.finder_status == 3i32 { "Finder isn't running." }
+        else if s.finder_status == 1i32 { "Denied. Allow Talk to Me to control Finder in System Settings." }
+        else if s.finder_status == 2i32 { "Not asked yet. Requests access when you first read a Finder selection." }
+        else { "Reads which files are selected in Finder." }
+    card(.Dark, mut v, "privacy", |mut v| {
+        v.row("access", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+            v.text("name", "Accessibility", row_st)
+            v.space()
+            ui.kit.badge(mut v, "access_b", if s.access_ok { "Granted" } else { "Not granted" }, if s.access_ok { .Ok } else { .Warn }, .Dark)
+            ui.kit.button(mut v, "access_btn", if s.access_ok { "Open Settings…" } else { "Grant…" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PermissionAction(0))
+        })
+        v.text("access_d", "Reads the selected text in other apps, or copies it with ⌘C when an app doesn't share it.", muted_st)
+        ui.kit.divider_h(mut v, "div1", .Dark)
+        v.row("finder", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+            v.text("name", "Automation: Finder", row_st)
+            v.space()
+            ui.kit.badge(mut v, "finder_b", if s.finder_status == 0i32 { "Granted" } else if s.finder_status == 1i32 { "Denied" } else { "Not asked" }, if s.finder_status == 0i32 { .Ok } else { .Warn }, .Dark)
+            ui.kit.button(mut v, "finder_btn", if s.finder_status == 0i32 { "Open Settings…" } else { "Grant…" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PermissionAction(1))
+        })
+        v.text("finder_d", finder_text, muted_st)
+    })
+
+    let mic_ok = s.mic_status == 3i32
+    let speech_ok = s.speech_status == 3i32
+    card(.Dark, mut v, "voice", |mut v| {
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
+            v.text("name", "Microphone and Speech Recognition", row_st)
+            v.space()
+            if mic_ok && speech_ok {
+                ui.kit.badge(mut v, "voice_b", "Granted", .Ok, .Dark)
+            } else {
+                ui.kit.badge(mut v, "voice_b", "Not granted", .Warn, .Dark)
+            }
+            ui.kit.button(mut v, "voice_btn", "Allow…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PermissionAction(2))
+        })
+        v.text("detail", "Hears “yes” or “no” after a briefing asks whether you want the full report. Apple Speech recognition runs on this Mac.", muted_st)
+        v.text("status", "Microphone: ${permission_label(s.mic_status, true)} · Speech Recognition: ${permission_label(s.speech_status, true)}", muted_st)
+    })
+
+    v.text("note", "A development build is ad hoc signed, so macOS may ask again after each rebuild. A stable code signature keeps the permission.", muted_st)
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+}
+
+fn page_shortcuts(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let row_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+
+    v.text("title", "Shortcuts", title_st)
+    v.text("subtitle", "Global hotkeys work in every app. Click Record, press a shortcut; press Delete to clear it or Escape to cancel.", muted_st)
+
+    card(.Dark, mut v, "keys", |mut v| {
+        v.text("heading", "Global hotkeys", heading_st)
+        for i in 0..s.hotkeys.len() {
+            let id = s.hotkeys[i].id
+            let recording = option_eq_u64(s.recording_hotkey, id.to_u64())
+            if i > 0u64 { ui.kit.divider_h(mut v, "hkdiv_${i}", .Dark) }
+            v.row("hk_${id}", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }, { mut v =>
+                v.text("label", hotkey_title(id), row_st)
+                v.space()
+                if recording {
+                    v.text("recording", "Press shortcut… (Esc cancels, Delete clears)", muted_st)
+                    ui.kit.button(mut v, "cancel_rec", "Cancel", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.StopHotkeyRecord)
+                } else {
+                    if s.hotkey_labels[i] == "Not set" {
+                        v.text("unset", "Not set", muted_st)
+                    } else {
+                        ui.kit.kbd(mut v, "kbd_${id}", s.hotkey_labels[i], .Dark)
+                    }
+                    ui.kit.button(mut v, "record_${id}", "Record", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.HotkeyRecord(id.to_u64()))
+                }
+            })
+        }
+        ui.kit.divider_h(mut v, "hkdiv_end", .Dark)
+        v.row("reset_row", ui.Box.hug(), { mut v =>
+            v.space()
+            ui.kit.button(mut v, "reset_hotkeys", "Reset Defaults", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.HotkeysReset)
+        })
+    })
+
+    card(.Dark, mut v, "window", |mut v| {
+        v.text("heading", "Permissions", heading_st)
+        v.text("more", "Read Selection needs Accessibility permission, and Finder files need Automation permission. See Permissions.", muted_st)
+    })
+    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+}
+fn page_about(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let body_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+
+    v.text("title", "Talk to Me", title_st)
+    v.text("subtitle", "A fresh native Blood implementation of Talk to Me · 0.2.0", muted_st)
+    card(.Dark, mut v, "about", |mut v| {
+        v.text("what", "Local text-to-speech for your apps and agents. Speech runs on this Mac with llama.cpp and Metal; text stays on this Mac.", body_st)
+        v.text("native", "This window is drawn entirely by Blood's native UI toolkit (layout, text, switches, fields, buttons and scrolling), not SwiftUI or AppKit views. The same libtalk core and local HTTP API serve the CLI, hooks and browser extension while this app is open.", body_st)
+        v.text("credits", "Models: Kokoro-82M (Apache 2.0), tiny-voca. Text pipeline: md4c (MIT).", muted_st)
+        if s.start_error.len() > 0u64 {
+            let err_st = v.style(ui.Style { color: .Some(ui.Color.srgb(255u8, 110u8, 110u8, 1.0)) })
+            v.text("err", s.start_error, err_st)
+        }
+    })
+}
+
+fn draw_panel(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let big_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_MEDIUM), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD), color: .Some(t.muted) })
+
+    v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, Msg.Hotkey(6u32))
+    v.col("panel_root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: root_st }, { mut v =>
+        v.row("panel_head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+            v.text("brand", "Talk to Me", brand_st)
+            v.space()
+            ui.kit.button(mut v, "hide", "Hide", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.HidePanel)
+        })
+        if s.awaiting_answer {
+            card(.Dark, mut v, "panel_answer", |mut v| {
+                v.text("q", "Want the full report?", big_st)
+                let hint = if s.listening { "Listening for yes or no…" } else { "Answer here or press ⌥⇧R." }
+                v.text("hint", hint, muted_st)
+                v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                    ui.kit.button(mut v, "yes", "Yes, Read It", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.Answer(true))
+                    ui.kit.button(mut v, "no", "No", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Answer(false))
+                })
+            })
+        }
+        card(.Dark, mut v, "panel_player", |mut v| {
+            v.text("status", state_summary(s), big_st)
+            let pct: f32 = if s.player.count > 0u64 {
+                ((s.player.index + 1u64).to_f32() / s.player.count.to_f32()).clamp(0.0, 1.0)
+            } else { 0.0 }
+            ui.kit.progress_bar(mut v, "progress", pct, 0.0, .Dark)
+            let detail = if player_active(s) {
+                "Chunk ${s.player.index + 1u64} of ${s.player.count} · ${s.player.queued} queued"
+            } else { "${s.player.queued} queued" }
+            v.text("detail", detail, muted_st)
+            v.row("transport", ui.Box { gap: 6.0, align: .Center }, { mut v =>
+                let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
+                ui.kit.button(mut v, "toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Toggle)
+                ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Stop)
+                ui.kit.button(mut v, "skip", "Skip", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Skip)
+                ui.kit.button(mut v, "next", "Next", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Next)
+            })
+        })
+        card(.Dark, mut v, "panel_read", |mut v| {
+            v.text("heading", "Read", heading_st)
+            v.row("r1", ui.Box { gap: 6.0, align: .Center }, { mut v =>
+                ui.kit.button(mut v, "selection", "Read Selection", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ReadSelection)
+                ui.kit.button(mut v, "clipboard", "Clipboard", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ReadClipboard)
+            })
+            v.row("r2", ui.Box { gap: 6.0, align: .Center }, { mut v =>
+                ui.kit.button(mut v, "file", "Open File…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.OpenFile)
+                if s.settings.briefing.enabled {
+                    ui.kit.button(mut v, "last", "Last Report", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LastReport)
+                }
+            })
+        })
+        v.row("panel_footer", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
+            ui.kit.button(mut v, "panel_settings", "Settings…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.OpenSettings)
+            v.space()
+            ui.kit.button(mut v, "panel_quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.Quit)
+        })
+        if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
+    })
+}
+
+fn position_quick_panel(mut sh: ui.Window, w: f32, h: f32) needs { ui.WindowHost } {
+    let disp: Option<ui.DisplayMetrics> = match sh.display_at_pointer() {
+        .Some(dm) => .Some(dm)
+        .None => sh.window_display()
+    }
+    if disp is .Some(dm) {
+        let vis = dm.visible_rect()
+        if vis.w > 100.0 && vis.h > 100.0 {
+            let x = vis.x + vis.w - w - 16.0
+            let y = if dm.top_left_origin() { vis.y + 16.0 } else { vis.y + vis.h - h - 16.0 }
+            let _ = sh.set_panel_origin(x, y)
+        }
+    }
+    let _ = sh.set_window_level(ui.WindowLevel.Floating)
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
+    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 18.0, top: 22.0, right: 18.0, bottom: 14.0 } })
+    let content_st = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let mute_st_style = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let side_meta_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+
+    v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, Msg.Hotkey(1u32))
+    v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, Msg.Hotkey(2u32))
+    v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, Msg.Hotkey(3u32))
+    v.key(ui.KeyIn.Hotkey { id: 4u32 }, ui.Mods {}, Msg.Hotkey(4u32))
+    v.key(ui.KeyIn.Hotkey { id: 5u32 }, ui.Mods {}, Msg.Hotkey(5u32))
+    v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, Msg.Hotkey(6u32))
+
+    v.row("root", ui.Box { h: .Fill, style: root_st }, { mut v =>
+        v.col("sidebar", ui.Box { w: .Fixed(200.0), h: .Fill, gap: 4.0, style: side_st }, { mut v =>
+            v.text("brand", "Talk to Me", brand_st)
+            refresh_badge(s, mut v, t)
+            v.spacer("nav_gap", .Fill, .Fixed(10.0))
+            for i in 0..PAGE_COUNT {
+                let p = page_at(i)
+                let selected = s.page == p
+                let kind: ui.kit.ButtonKind = if selected { .Primary } else { .Ghost }
+                ui.kit.button(mut v, page_key(p), page_title(p), ui.kit.ButtonStyle { kind, fill: true, size: .Md }, .Dark, Msg.Page(p))
+            }
+            v.space()
+            ui.kit.divider_h(mut v, "side_div", .Dark)
+            ui.kit.button(mut v, "side_quick", "Quick Panel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.QuickPanel)
+            ui.kit.button(mut v, "side_refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Refresh)
+            ui.kit.button(mut v, "side_quit", "Quit Talk to Me", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Quit)
+            if s.start_error.len() > 0u64 {
+                v.text("side_err", "Core not running", side_meta_st)
+            }
+        })
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: content_st }, { mut v =>
+            if s.pending_pair_id is .Some(pid) {
+                card(.Dark, mut v, "pair_prompt", |mut v| {
+                    let big = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_MEDIUM), color: .Some(t.text) })
+                    v.text("title", "Allow a browser extension to use Talk to Me?", big)
+                    v.text("origin", "Extension: ${s.pending_pair_origin}", mute_st_style)
+                    v.text("code", "Code: ${s.pending_pair_code}", mute_st_style)
+                    v.text("hint", "Allow it only if you just clicked Connect in the Talk to Me extension and it shows the same code.", mute_st_style)
+                    v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                        ui.kit.button(mut v, "deny", "Deny", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PairDeny(pid))
+                        ui.kit.button(mut v, "allow", "Allow", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.PairApprove(pid))
+                    })
+                })
+            }
+            v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
+                match s.page {
+                    .Home => page_home(s, mut v)
+                    .General => page_general(s, mut v)
+                    .Models => page_models(s, mut v)
+                    .Voices => page_voices(s, mut v)
+                    .Sources => page_sources(s, mut v)
+                    .Briefing => page_briefing(s, mut v)
+                    .Dictionary => page_dictionary(s, mut v)
+                    .History => page_history(s, mut v)
+                    .Shortcuts => page_shortcuts(s, mut v)
+                    .Permissions => page_permissions(s, mut v)
+                    .About => page_about(s, mut v)
+                }
+            })
+        })
+    })
+}
+
+
+fn handle_core_event(mut s: State, ev: CoreEvent, mut buf: std.bytes.Bytes) needs { Bridge } {
+    if ev.kind == "briefing" {
+        if ev.state == "summarizing" { s.summary_status = "summarizing" }
+        else { s.summary_status = "" }
+    }
+    if ev.kind == "ask" {
+        s.awaiting_answer = true
+        s.ask_seconds = if ev.index > 0u64 { ev.index } else { s.settings.briefing.listen_seconds }
+        s.listening = false
+        if s.settings.briefing.listen {
+            if s.settings.briefing.recognizer == "apple" {
+                let yes = join_words(s.settings.briefing.yes_words)
+                let no = join_words(s.settings.briefing.no_words)
+                let rc = Bridge.btm_start_apple_listen(s.ask_seconds.to_i32(), yes, no)
+                s.listening = rc == 0i32
+                if rc != 0i32 { s.notice = "Could not listen for an answer; use the Yes and No buttons." }
+            } else {
+                let rc = Bridge.btm_start_local_record(s.ask_seconds.to_i32())
+                s.listening = rc == 0i32
+                if rc != 0i32 { s.notice = "Could not record an answer; use the Yes and No buttons." }
+            }
+        }
+    } else if ev.kind == "answered" {
+        s.awaiting_answer = false
+        s.listening = false
+        Bridge.btm_listen_stop()
+    } else if ev.kind == "pair_request" {
+        refresh_pairing(mut s, mut buf)
+        Bridge.btm_activate_app()
+    } else if ev.kind == "model_state" {
+        refresh_models(mut s, mut buf)
+        if ev.state == "loaded" || ev.state == "unloaded" { s.voices_loaded = false }
+    }
+    refresh_player(mut s, mut buf)
+    refresh_jobs(mut s, mut buf)
+    refresh_briefing(mut s, mut buf)
+}
+
+fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Bytes) needs { Bridge, std.sys.Process, std.sys.Fs } {
+    if ev.kind == "service_text" || ev.kind == "open_text" {
+        if ev.text.len() > 0u64 {
+            speak_to(ev.text, .None, "service", "", mut s, mut buf)
+            refresh_player(mut s, mut buf)
+        }
+    } else if ev.kind == "files" {
+        if ev.paths.len() > 0u64 {
+            read_file_list(ev.paths, mut s, mut buf)
+        }
+    } else if ev.kind == "speech_answer" {
+        s.listening = false
+        let body = std.json.encode(AnswerBody { answer: if ev.yes { "yes" } else { "no" } })
+        let _ = api("POST", "/v1/briefing/answer", body, mut buf)
+        refresh_briefing(mut s, mut buf)
+        refresh_player(mut s, mut buf)
+    } else if ev.kind == "record_done" {
+        s.listening = false
+        let slice = buf.slice_mut(0, 65536u64)
+        let n = Bridge.btm_answer_recorded(mut slice)
+        if n > 0i64 {
+            let raw = std.text.from_utf8_slice(slice[0..n.to_u64()]) ?? ""
+            let reply: Option<AnswerReply> = try { .Some(std.json.decode<AnswerReply>(raw)?) } catch { std.json.Bad { .. } => .None }
+            if move reply is .Some(rep) {
+                if rep.transcript.len() > 0u64 {
+                    s.notice = "Heard: “${rep.transcript}”"
+                } else if rep.error.len() > 0u64 {
+                    s.notice = rep.error
+                }
+            }
+        } else {
+            s.notice = "Could not understand the recorded answer."
+        }
+        refresh_briefing(mut s, mut buf)
+        refresh_player(mut s, mut buf)
+    } else if ev.kind == "listen_failed" {
+        s.listening = false
+        if ev.reason == "permissions" {
+            s.notice = "Allow Microphone and Speech Recognition on the Permissions page to answer by voice."
+        } else {
+            s.notice = "Listening is unavailable right now; use the Yes and No buttons."
+        }
+    } else if ev.kind == "listen_done" {
+        s.listening = false
+    } else if ev.kind == "permissions_changed" {
+        refresh_permissions(mut s)
+    } else if ev.kind == "status_click" {
+        s.panel_visible = !s.panel_visible
+        if s.panel_visible { Bridge.btm_activate_app() }
+    } else if ev.kind == "hotkey" {
+        let id = ev.id.to_u32()
+        if id == 1u32 { s.pending = .Some(.Toggle) }
+        else if id == 2u32 { s.pending = .Some(.Stop) }
+        else if id == 3u32 { s.pending = .Some(.Skip) }
+        else if id == 4u32 { s.pending = .Some(.ReadClipboard) }
+        else if id == 5u32 { s.pending = .Some(.ReadSelection) }
+        else if id == 6u32 {
+            s.panel_visible = !s.panel_visible
+            if s.panel_visible { Bridge.btm_activate_app() }
+        } else if id == 7u32 { s.pending = .Some(.LastReport) }
+    } else if ev.kind == "command_done" {
+        handle_command_done(mut s, ev, mut buf)
+    } else if ev.kind == "hotkey_recorded" {
+        match s.recording_hotkey {
+            .Some(id) => {
+                s.recording_hotkey = .None
+                let hid = id.to_u32()
+                if ev.cancelled {
+                    s.notice = "Shortcut recording cancelled."
+                } else if ev.cleared {
+                    set_hotkey(mut s, hid, 0xFFFFu32, 0u32)
+                } else {
+                    set_hotkey(mut s, hid, ev.keycode.to_u32(), ev.mods.to_u32())
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------- update
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Page(p) => {
+            s.page = p
+            s.pending = .Some(.PageEntered(p))
+        }
+        .Refresh => s.pending = .Some(.Refresh)
+        .Toggle => s.pending = .Some(.Toggle)
+        .Stop => s.pending = .Some(.Stop)
+        .Skip => s.pending = .Some(.Skip)
+        .Next => s.pending = .Some(.Next)
+        .ReadClipboard => s.pending = .Some(.ReadClipboard)
+        .OpenFile => s.pending = .Some(.OpenFile)
+        .SpeakText => s.pending = .Some(.SpeakText)
+        .SayEdit(c) => { let _ = s.say_text.apply_change(c); s.pending = .None }
+        .CodeBlocks(i) => s.pending = .Some(.PatchCodeBlocks(i))
+        .Tables(i) => s.pending = .Some(.PatchTables(i))
+        .EndNotice(v) => s.pending = .Some(.PatchEndNotice(v))
+        .EndMinutes(d) => s.pending = .Some(.PatchEndMinutes(d))
+        .Dedupe(d) => s.pending = .Some(.PatchDedupe(d))
+        .Idle(d) => s.pending = .Some(.PatchIdle(d))
+        .Speed(i) => s.pending = .Some(.PatchSpeed(i))
+        .ModelDownload(i) => s.pending = .Some(.ModelDownload(i))
+        .ModelCancel(i) => s.pending = .Some(.ModelCancel(i))
+        .ModelActivate(i) => s.pending = .Some(.ModelActivate(i))
+        .ModelDelete(i) => s.confirm_delete = .Some(i)
+        .ModelDeleteConfirm(i) => { s.confirm_delete = .None; s.pending = .Some(.ModelDeleteConfirm(i)) }
+        .ModelDeleteCancel => { s.confirm_delete = .None; s.pending = .None }
+        .ModelClean(i) => s.pending = .Some(.ModelClean(i))
+        .ShowModelsFolder => s.pending = .Some(.ModelsFolder)
+        .VoiceUse(i) => s.pending = .Some(.VoiceUse(i))
+        .VoicePreview(i) => s.pending = .Some(.VoicePreview(i))
+        .RemoveJob(id) => s.pending = .Some(.RemoveJob(id))
+        .ReplayJob(id) => s.pending = .Some(.ReplayJob(id))
+        .CopyJob(id) => s.pending = .Some(.CopyJob(id))
+        .ClearHistory => { s.confirm_clear_history = true; s.pending = .None }
+        .ClearHistoryConfirm => { s.confirm_clear_history = false; s.pending = .Some(.ClearHistoryConfirm) }
+        .ClearHistoryCancel => { s.confirm_clear_history = false; s.pending = .None }
+        .Answer(yes) => s.pending = .Some(.Answer(yes))
+        .DictFromEdit(c) => { let _ = s.dict_from.apply_change(c); s.pending = .None }
+        .DictToEdit(c) => { let _ = s.dict_to.apply_change(c); s.pending = .None }
+        .DictCase(v) => { s.dict_case = v; s.pending = .None }
+        .DictAdd => s.pending = .Some(.DictAdd)
+        .DictRemove(i) => s.pending = .Some(.DictRemove(i))
+        .DictPreview(i) => s.pending = .Some(.DictPreview(i))
+        .BriefEnabled(v) => s.pending = .Some(.BriefEnabled(v))
+        .BriefListen(v) => s.pending = .Some(.BriefListen(v))
+        .BriefBackend(i) => s.pending = .Some(.BriefBackend(i))
+        .BriefRecognizer(i) => s.pending = .Some(.BriefRecognizer(i))
+        .BriefModelEdit(c) => { let _ = s.brief_model.apply_change(c); s.pending = .None }
+        .BriefUrlEdit(c) => { let _ = s.brief_url.apply_change(c); s.pending = .None }
+        .BriefSaveFields => s.pending = .Some(.BriefSaveFields)
+        .BriefTest => s.pending = .Some(.BriefTest)
+        .BriefYesEdit(c) => { let _ = s.brief_yes.apply_change(c); s.pending = .None }
+        .BriefNoEdit(c) => { let _ = s.brief_no.apply_change(c); s.pending = .None }
+        .BriefWords => s.pending = .Some(.BriefWords)
+        .BriefMinWords(d) => s.pending = .Some(.BriefMinWords(d))
+        .BriefTimeout(d) => s.pending = .Some(.BriefTimeout(d))
+        .BriefListenSeconds(d) => s.pending = .Some(.BriefListenSeconds(d))
+        .BriefRequestPermissions => s.pending = .Some(.BriefRequestPermissions)
+        .ReadSelection => s.pending = .Some(.ReadSelection)
+        .LastReport => s.pending = .Some(.LastReport)
+        .SourcesRefresh => s.pending = .Some(.SourcesRefresh)
+        .IntegrationInstall(i) => s.pending = .Some(.IntegrationInstall(i))
+        .IntegrationRemove(i) => s.pending = .Some(.IntegrationRemove(i))
+        .SourceEnabled(i, v) => s.pending = .Some(.SourceEnabled(i, v))
+        .SourceBrief(i, v) => s.pending = .Some(.SourceBrief(i, v))
+        .SourceAnnounce(i, v) => s.pending = .Some(.SourceAnnounce(i, v))
+        .SourceVoiceMenu(i) => {
+            s.open_source_voice = if option_eq_u64(s.open_source_voice, i) { .None } else { .Some(i) }
+            s.pending = .None
+        }
+        .SourceVoice(i, choice) => { s.open_source_voice = .None; s.pending = .Some(.SourceVoice(i, choice)) }
+        .PairApprove(id) => s.pending = .Some(.PairApprove(id))
+        .PairDeny(id) => s.pending = .Some(.PairDeny(id))
+        .ForgetPaired(i) => s.pending = .Some(.ForgetPaired(i))
+        .ShowExtensionFolder => s.pending = .Some(.ShowExtensionFolder)
+        .ShowVsix => s.pending = .Some(.ShowVsix)
+        .InstallEditor(i) => s.pending = .Some(.InstallEditor(i))
+        .InstallCLI => s.pending = .Some(.InstallCLI)
+        .PermissionsRefresh => s.pending = .Some(.PermissionsRefresh)
+        .PermissionAction(kind) => s.pending = .Some(.PermissionAction(kind))
+        .LaunchAtLogin(v) => s.pending = .Some(.LaunchAtLogin(v))
+        .QuickPanel => { s.panel_visible = !s.panel_visible; s.pending = .None }
+        .HidePanel => { s.panel_visible = false; s.pending = .None }
+        .OpenSettings => { s.panel_visible = false; s.window_visible = true; s.pending = .None }
+        .SpeedValue(v) => {
+            let rounded = (v.clamp(0.5, 2.0) * 10.0).round() / 10.0
+            let next = rounded.to_f64()
+            if next != s.settings.speed {
+                s.settings.speed = next
+                s.speed_dirty = true
+                s.speed_commit_ns = std.perf.now_ns() + 150_000_000u64
+            }
+            s.pending = .None
+        }
+        .ModelShowDir(i) => s.pending = .Some(.ModelShowDir(i))
+        .StartHotkeyRecord => s.pending = .Some(.StartHotkeyRecord)
+        .StopHotkeyRecord => s.pending = .Some(.StopHotkeyRecord)
+        .HotkeyRecord(id) => { s.recording_hotkey = .Some(id); s.pending = .Some(.StartHotkeyRecord) }
+        .HotkeysReset => { s.recording_hotkey = .None; s.pending = .Some(.ResetHotkeys) }
+        .BriefLocalModelMenu => { s.open_brief_local = !s.open_brief_local; s.pending = .None }
+        .BriefLocalModel(i) => { s.open_brief_local = false; s.pending = .Some(.BriefLocalModel(i)) }
+        .BriefRecognizerMenu => { s.open_recognizer = !s.open_recognizer; s.pending = .None }
+        .BriefRecognizerChoice(i) => { s.open_recognizer = false; s.pending = .Some(.BriefRecognizerModel(i)) }
+        .Hotkey(id) => {
+            if id == 6u32 { s.panel_visible = !s.panel_visible }
+            s.pending = match id {
+                1u32 => .Some(.Toggle)
+                2u32 => .Some(.Stop)
+                3u32 => .Some(.Skip)
+                4u32 => .Some(.ReadClipboard)
+                5u32 => .Some(.ReadSelection)
+                7u32 => .Some(.LastReport)
+                _ => .None
+            }
+        }
+        .Quit => { s.quit_requested = true; s.pending = .None }
+    }
+    cmds
+}
+
+// ---------------------------------------------------------------- entry
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Bridge, std.sys.Host } {
+        let state = State {}
+        let err_buf = std.bytes.Bytes.zeroed(512)
+        let err_slice = err_buf.slice_mut(0, 512)
+        let rc = Bridge.btm_start(b"", mut err_slice)
+        if rc != 0 {
+            state.start_error = std.text.from_utf8_slice(err_slice) ?? "Talk to Me could not start"
+        }
+        let api_buf = std.bytes.Bytes.zeroed(API_CAP)
+        let sel_buf = std.bytes.Bytes.zeroed(SELECTION_CAP)
+        if rc == 0 {
+            refresh_all(mut state, mut api_buf)
+            refresh_cli_status(mut state, mut api_buf)
+            if !has_installed_voice(state) { state.page = .Models }
+        }
+
+        let sh = ui.Window.open(1040.0, 720.0, "Talk to Me", .Dark, ui.SurfaceMode.Standard { start_hidden: true })
+        if !sh.is_open() {
+            Bridge.btm_exit()
+            return 2u8
+        }
+        let _ = sh.set_min_size(860.0, 560.0)
+        let _ = Bridge.btm_platform_init()
+        let _ = Bridge.btm_status_init()
+        init_hotkeys(mut state)
+        let wake: Option<ui.FdWake> = sh.watch_fd(Bridge.btm_wake_fd(), 0u32)
+
+        let w = ui.Scene.open<Msg>(1024u64, 1040.0, 720.0)
+        let panel_sh = ui.Window.open(380.0, 400.0, "Talk to Me Quick", .Dark, ui.SurfaceMode.FloatingPanel { start_hidden: true, focus: ui.PanelFocus.Activating, min_w_pt: 340.0, min_h_pt: 300.0 })
+        if panel_sh.is_open() { position_quick_panel(mut panel_sh, 380.0, 400.0) }
+        let panel_w = ui.Scene.open_in<Msg>(2u64, 512u64, 380.0, 400.0)
+        let panel_was_visible = false
+        let window_was_visible = false
+        let panel_ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
+        w.invalidate()
+        let text = ui.OutlineText { advance: 8.2 }
+        let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
+        let ev_chunk_buf = std.bytes.Bytes.zeroed(4096)
+        let platform_ev_buf = std.bytes.Bytes.zeroed(65536u64)
+        let next_refresh = std.perf.now_ns() + 500_000_000u64
+        let status_mode = -1i32
+        let status_dim = -1i32
+        let open = true
+
+        while open {
+            // Drain and re-arm the event wake pipe registered with the UI poll below.
+            Bridge.btm_wake_drain()
+            if wake is .Some(w) { let _ = w.rearm() }
+            let now = std.perf.now_ns()
+            if state.speed_dirty && now >= state.speed_commit_ns {
+                state.speed_dirty = false
+                state.pending = .Some(.CommitSpeed)
+            }
+            // Execute any app action requested by the last event.
+            while move state.pending is .Some(act) {
+                state.pending = .None
+                perform(mut state, act, mut api_buf, mut sel_buf, sh)
+                w.invalidate()
+            }
+            let active_dl_now = has_active_download(state)
+            if (active_dl_now || state.page is .Permissions) && now >= next_refresh {
+                if active_dl_now {
+                    refresh_models(mut state, mut api_buf)
+                    w.invalidate()
+                }
+                if state.page is .Permissions {
+                    refresh_permissions(mut state)
+                    w.invalidate()
+                }
+                next_refresh = now + if active_dl_now { 500_000_000u64 } else { 1_000_000_000u64 }
+            }
+            // Drain core and native-platform events; any event refreshes the view.
+            let had_event = false
+            let ev_slice = ev_chunk_buf.slice_mut(0, 4096)
+            while true {
+                let n = Bridge.btm_poll_event(mut ev_slice)
+                if n == 0u64 { break }
+                let raw = std.text.from_utf8_slice(ev_slice[0..n]) ?? ""
+                let parsed: Option<CoreEvent> = try { .Some(std.json.decode<CoreEvent>(raw)?) } catch { std.json.Bad { .. } => .None }
+                if move parsed is .Some(ev) {
+                    handle_core_event(mut state, ev, mut api_buf)
+                    had_event = true
+                }
+            }
+            let platform_slice = platform_ev_buf.slice_mut(0, 65536u64)
+            while true {
+                let n = Bridge.btm_platform_poll(mut platform_slice)
+                if n == 0u64 { break }
+                let raw = std.text.from_utf8_slice(platform_slice[0..n]) ?? ""
+                let parsed: Option<PlatformEvent> = try { .Some(std.json.decode<PlatformEvent>(raw)?) } catch { std.json.Bad { .. } => .None }
+                if move parsed is .Some(ev) {
+                    handle_platform_event(mut state, ev, mut api_buf)
+                    had_event = true
+                }
+            }
+            if had_event { w.invalidate() }
+
+            let want_mode: i32 = if state.listening { 2i32 } else if state.player.state == "playing" { 1i32 } else { 0i32 }
+            let want_dim: i32 = if state.models.len() > 0u64 && !has_installed_voice(state) { 1i32 } else { 0i32 }
+            if want_mode != status_mode || want_dim != status_dim {
+                status_mode = want_mode
+                status_dim = want_dim
+                Bridge.btm_status_set(status_mode, status_dim)
+            }
+
+            if state.panel_visible != panel_was_visible {
+                panel_was_visible = state.panel_visible
+                if panel_sh.is_open() {
+                    panel_sh.set_visible(panel_was_visible)
+                    if panel_was_visible { panel_w.invalidate() }
+                }
+            }
+
+            if state.window_visible != window_was_visible {
+                window_was_visible = state.window_visible
+                sh.set_visible(window_was_visible)
+                if window_was_visible {
+                    w.invalidate()
+                    Bridge.btm_activate_app()
+                }
+            }
+
+            if state.window_visible {
+                let kind = w.step_with(state, mut sh, text, draw)
+                if !(kind is ui.engine.FrameKind.Idle) {
+                    let _ = sh.present(mut w, kind, w.wants_frame())
+                }
+            }
+            if panel_sh.is_open() && panel_was_visible {
+                let pkind = panel_w.step_with(state, mut panel_sh, text, draw_panel)
+                if !(pkind is ui.engine.FrameKind.Idle) {
+                    let _ = panel_sh.present(mut panel_w, pkind, panel_w.wants_frame())
+                }
+            }
+            let poll_now = std.perf.now_ns()
+            let wait_ms = if (state.window_visible && w.wants_frame()) || (panel_sh.is_open() && panel_was_visible && panel_w.wants_frame()) { 16u64 } else { 60_000u64 }
+            let wait_timer = if state.speed_dirty {
+                let speed_left = ms_until(state.speed_commit_ns, poll_now)
+                min_u64(wait_ms, if speed_left == 0u64 { 1u64 } else { speed_left })
+            } else { wait_ms }
+            let wait_final = if has_active_download(state) || state.page is .Permissions {
+                let refresh_left = ms_until(next_refresh, poll_now)
+                min_u64(wait_timer, if refresh_left == 0u64 { 1u64 } else { refresh_left })
+            } else { wait_timer }
+            let ev: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
+            let wait_poll = if state.pending is .Some(_) { 0u64 } else { wait_final }
+            let n_main = sh.poll_window(wait_poll, mut ev, mut w, text)
+            let keep_open = true
+            for i in 0..n_main {
+                let hev = ev[i]
+                if hev.kind == ui.engine.EV_QUIT {
+                    if (hev.mods & ui.QUIT_APP) != 0u32 {
+                        keep_open = false
+                        break
+                    }
+                    state.window_visible = false
+                    continue
+                }
+                if hev.kind == ui.EV_REOPEN {
+                    state.panel_visible = false
+                    state.window_visible = true
+                    w.invalidate()
+                    continue
+                }
+                if state.window_visible {
+                    if !sh.route_event_with(hev, mut w, mut state, draw, on) {
+                        keep_open = false
+                        break
+                    }
+                }
+            }
+            if state.quit_requested || w.quit { keep_open = false }
+            open = keep_open
+            if panel_sh.is_open() && panel_was_visible {
+                let pev: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut panel_ev_buf, 0u64, 32u64)
+                let _ = panel_sh.poll_inputs_with(0u64, mut pev, mut panel_w, mut state, text, draw_panel, on)
+                if state.quit_requested || panel_w.quit { open = false }
+            }
+        }
+        if wake is .Some(w) { w.close() }
+        if panel_sh.is_open() { panel_sh.close() }
+        panel_w.close()
+        sh.close()
+        w.close()
+        Bridge.btm_exit()
+        0u8
+    }
+}

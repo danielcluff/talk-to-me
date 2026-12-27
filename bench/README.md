@@ -8,6 +8,13 @@ Me's Markdown/chunker path and the Kokoro TTS engine on Apple Silicon.
 - `engine_bench.zig` — Zig benchmark (real `markdown.zig` + `chunk.zig` + `te_synthesize`)
 - `blood/` — Blood version (`src/main.blood`, C bridge, `package.blood`)
 - `build_blood.sh` — builds the Blood binary into `zig-out/bin/blood_bench`
+- `app_compare.py` / `app_shell_bench.py` — compare macOS app shells (launch,
+  idle CPU/RSS/physical footprint/peak, threads, executable/bundle size)
+- `engine_suite.py` + `summarize_threeway.py` — run and summarize the
+  original / optimized Swift / Blood benchmark trio
+- `THREE_WAY_REPORT.md` — full three-way performance report with tables,
+  methods, caveats and graph index; raw data in `results/threeway/`
+- `social/graphs-threeway/` — shareable SVG/PNG graphs (`social/generate_threeway_graphs.py`)
 - `results/` — captured runs and chunk-equality evidence
 
 ## Run
@@ -256,3 +263,82 @@ Per-model pass results (`small.md`, M1 placeholder, baseline vs final):
 | Soprano | ~0.73–0.89 s | ~0.75–0.89 s | vocoder ~121 → ~81 ms after direct depthwise + iterative ISTFT FFT; autoregressive `gen` (~0.63–0.80 s) dominates |
 | Chatterbox Turbo | 12.39 s | ~6.8–6.9 s (~1.8×) | direct depthwise + channels-first Snake fusion (extended `SNAKE_DIV` for `[C,T]`/`[C,1]`); vocoder 8.75 → ~3.1–3.2 s; `gen` ~3.6 s unchanged |
 | ZONOS3 Mini | 3.90 s | 3.22 s (~1.21×) | radix-3 composite FFT (2208 = 32×69), vForce synth trig, NEON FIR/resample; vocoder 1.58 → 0.92 s (~1.7×); `gen` ~1.9 s unchanged; max 1 LSB |
+
+## App shell comparison (Swift vs Blood)
+
+`app_compare.py` compares the two native macOS shells around the same
+`libtalk` core and optimized engine libraries. It does not load a model or
+synthesize speech; it measures the app shell itself:
+
+- launch time from `open -n` to `/v1/health` answering
+- idle resident memory after a settle period
+- idle CPU time over an 8 s window, read in nanoseconds from
+  `proc_pid_rusage` (`ri_user_time + ri_system_time`)
+- executable and `.app` bundle size on disk
+
+Each app runs sequentially on an isolated temporary `HOME` whose settings
+symlink the installed Kokoro model, on one fixed localhost port. There is one
+uncounted warm-up launch, then 5 counted launches per app with a 3 s settle
+and 8 s CPU window; the table reports medians (ranges in the raw JSON files).
+Both apps are signed bundles with the final `TalkToMe` / `dev.talktome.app`
+identity; because the bundle IDs match, the script never runs them at once.
+
+```sh
+# Keep the Swift build as a separate comparison bundle before building Blood,
+# or build Blood elsewhere with BLOOD_APP_OUT=...
+cp -R zig-out/TalkToMe.app zig-out/compare/TalkToMeSwift.app
+blood/build.sh
+python3 bench/app_compare.py \
+    --swift zig-out/compare/TalkToMeSwift.app \
+    --blood zig-out/TalkToMe.app \
+    --label M4 --out bench/results/app_compare_M4.json
+```
+
+Results (`results/app_compare_M1.json` on the M1 `placeholder` machine,
+macOS 27.2.1; `results/app_compare_M4.json` on the M4 MacBook Air,
+macOS 15.7.7):
+
+| Metric | M1 Swift | M1 Blood | M4 Swift | M4 Blood |
+| --- | ---: | ---: | ---: | ---: |
+| Launch to `/v1/health` (median) | 0.241 s | **0.105 s** | 0.132 s | **0.049 s** |
+| Launch range (5 trials) | 0.209–0.247 s | 0.103–0.142 s | 0.122–0.155 s | 0.044–0.056 s |
+| Idle CPU (median) | 0.00077% | 0.00103% | 0.00031% | 0.00043% |
+| Idle CPU range | 0.00067–0.00110% | 0.00083–0.00104% | 0.00027–0.00037% | 0.00035–0.00048% |
+| Idle RSS (median) | 79.8 MB | 94.0 MB | 74.5 MB | 83.4 MB |
+| Idle RSS range | 77.7–80.1 MB | 75.0–94.4 MB | 62.8–75.2 MB | 63.5–84.0 MB |
+| Executable size | 13.46 MiB | **11.51 MiB** | 13.46 MiB | **11.51 MiB** |
+| Bundle size | 45.9 MiB | **43.9 MiB** | 45.9 MiB | **43.9 MiB** |
+
+Both shells are effectively idle (well under 0.002% CPU; the difference is a
+few microseconds per second). Blood starts responding about 2.3× sooner on
+the M1 and 2.7× sooner on the M4, and its executable and bundle are smaller.
+Blood holds about 9–14 MB more resident memory at idle, consistent with
+keeping its Blood/Metal main window open alongside the status item where the
+Swift shell is menu-bar-only unless Settings/first-run opens; the spread in
+the raw JSON is from the first trial after process churn. The Blood UI's host
+poll blocks with no idle heartbeat and wakes on a bridge pipe for core and
+macOS events, with short deadlines only while downloading models, viewing
+Permissions, committing the speed slider or animating UI.
+
+## Three-way performance study (2026-12-27)
+
+`THREE_WAY_REPORT.md` compares the **original** Swift app + baseline TTS
+engine (`c195e32`, vendor `41d8297`), **optimized Swift** (`a232837` engine
+plus current Swift shell) and **optimized Blood** (same optimized engine
+archive/shaders). On Apple M1 (AC):
+
+- Total synthesis across the four documents: **374.1 s → 65.5 s / 63.6 s**
+  (5.71× optimized Swift / 5.89× Blood); RTF 1.67× → 9.2–9.9×; first chunk
+  1.1 s → 0.18 s; warm-up 0.80 s → 0.14 s.
+- Blood matches optimized Swift on TTS (same engine). Both shells now start
+  hidden in the menu bar (Blood opens its window on demand from Settings…):
+  Blood launches in 0.084 s vs 0.209–0.218 s, links 27 vs 41 system libraries,
+  has a 11.5 vs 13.4–13.5 MiB main binary, and uses 27 vs ~18 MB idle physical
+  footprint (a hidden host, not a rendered window).
+- M4 cool rerun with 75 s cooldowns: **261.9 s → 42.1 s / 40.8 s**
+  (6.22× / 6.42×). In the earlier hot run it was 277.2 s → 57.5 s / 59.3 s
+  (4.8× / 4.7×); earlier committed AC capture was 338.7 s → 47.8 s (7.09×).
+  Use M1 for clean synthesis comparisons; full caveats in the report.
+
+Graphs/PNGs: `bench/social/graphs-threeway/`; post drafts and alt text:
+`bench/social/post_threeway.md`.

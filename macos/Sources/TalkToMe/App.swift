@@ -14,8 +14,9 @@ struct TalkToMeApp: App {
             MenuContent()
                 .environmentObject(core)
         } label: {
-            // the waveform is the icon; it pulses while speaking and is
-            // dimmed when no model is installed
+            // the waveform stays the icon; while listening for a briefing
+            // answer a small dot with a cutaway gutter marks the mic window,
+            // as on a Hex icon. It never displaces the waveform.
             Image(nsImage: core.listening ? MenuBarIcon.listening : MenuBarIcon.image)
                 .symbolEffect(.variableColor.iterative, isActive: core.isSpeaking)
                 .opacity(core.hasInstalledModel || core.models.isEmpty ? 1 : 0.5)
@@ -35,13 +36,34 @@ enum MenuBarIcon {
         return img
     }()
 
-    /// While listening for "yes" / "no" after a briefing.
+    /// While listening for "yes" / "no" after a briefing: the same waveform
+    /// at the same size and position, with a small dot at the bottom right
+    /// separated from the glyph by a transparent cutaway gutter. Template image
+    /// so both the glyph and dot follow the menu bar's light/dark appearance.
     static let listening: NSImage = {
-        let config = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
-        let img = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Talk to Me is listening")!
-            .withSymbolConfiguration(config)!
-        img.isTemplate = true
-        return img
+        let base = image
+        let size = base.size
+        let dot: CGFloat = 4.0
+        let gutter: CGFloat = 1.1
+        let out = NSImage(size: size, flipped: false) { rect in
+            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return true }
+            let center = CGPoint(x: rect.width - dot / 2 - 0.5, y: 3.3)
+            let cut = dot / 2 + gutter
+            ctx.saveGState()
+            ctx.setBlendMode(.clear)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.fillEllipse(in: CGRect(x: center.x - cut, y: center.y - cut,
+                                       width: cut * 2, height: cut * 2))
+            ctx.restoreGState()
+            NSColor.black.setFill()
+            let dotRect = NSRect(x: center.x - dot / 2, y: center.y - dot / 2,
+                                 width: dot, height: dot)
+            NSBezierPath(ovalIn: dotRect).fill()
+            return true
+        }
+        out.isTemplate = true
+        return out
     }()
 }
 

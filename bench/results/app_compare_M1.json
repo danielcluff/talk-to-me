@@ -1,0 +1,106 @@
+{
+  "label": "M1",
+  "date": "2026-12-27 13:49:56 MST",
+  "os": "27.2.1",
+  "machine": "Apple M1",
+  "trials": 5,
+  "settle_s": 3.0,
+  "measure_s": 8.0,
+  "apps": {
+    "swift": {
+      "path": "/Users/placeholder/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+      "executable_bytes": 14114752,
+      "bundle_bytes": 48144384,
+      "samples": [
+        {
+          "launch_s": 0.24686841596849263,
+          "idle_rss_kb": 79600,
+          "rss_after_settle_kb": 82624,
+          "idle_cpu_pct": 0.0007723168079450195,
+          "pid": 86116
+        },
+        {
+          "launch_s": 0.20938683301210403,
+          "idle_rss_kb": 81920,
+          "rss_after_settle_kb": 82240,
+          "idle_cpu_pct": 0.0007040355202433774,
+          "pid": 86138
+        },
+        {
+          "launch_s": 0.2409410410327837,
+          "idle_rss_kb": 82048,
+          "rss_after_settle_kb": 82400,
+          "idle_cpu_pct": 0.001102275802836221,
+          "pid": 86160
+        },
+        {
+          "launch_s": 0.23334745806641877,
+          "idle_rss_kb": 81584,
+          "rss_after_settle_kb": 81888,
+          "idle_cpu_pct": 0.0008100468358491507,
+          "pid": 86185
+        },
+        {
+          "launch_s": 0.244079792057164,
+          "idle_rss_kb": 81728,
+          "rss_after_settle_kb": 81968,
+          "idle_cpu_pct": 0.0006737012395275321,
+          "pid": 86217
+        }
+      ],
+      "median": {
+        "launch_s": 0.2409410410327837,
+        "idle_rss_kb": 81728,
+        "idle_cpu_pct": 0.0007723168079450195
+      }
+    },
+    "blood": {
+      "path": "/Users/placeholder/dev/talk-to-me/zig-out/TalkToMe.app",
+      "executable_bytes": 12063952,
+      "bundle_bytes": 46010368,
+      "samples": [
+        {
+          "launch_s": 0.10282699996605515,
+          "idle_rss_kb": 96704,
+          "rss_after_settle_kb": 99616,
+          "idle_cpu_pct": 0.0010258055360512686,
+          "pid": 86260
+        },
+        {
+          "launch_s": 0.14249266602564603,
+          "idle_rss_kb": 96224,
+          "rss_after_settle_kb": 99152,
+          "idle_cpu_pct": 0.0008326444424063971,
+          "pid": 86286
+        },
+        {
+          "launch_s": 0.11676512495614588,
+          "idle_rss_kb": 96288,
+          "rss_after_settle_kb": 99248,
+          "idle_cpu_pct": 0.0009176554858890568,
+          "pid": 86310
+        },
+        {
+          "launch_s": 0.1037748750532046,
+          "idle_rss_kb": 96560,
+          "rss_after_settle_kb": 99408,
+          "idle_cpu_pct": 0.0010345494078503538,
+          "pid": 86330
+        },
+        {
+          "launch_s": 0.10488320793956518,
+          "idle_rss_kb": 76784,
+          "rss_after_settle_kb": 98960,
+          "idle_cpu_pct": 0.001037004331127879,
+          "pid": 86366
+        }
+      ],
+      "median": {
+        "launch_s": 0.10488320793956518,
+        "idle_rss_kb": 96288,
+        "idle_cpu_pct": 0.0010258055360512686
+      }
+    }
+  },
+  "cpu_time_source": "proc_pid_rusage_ns"
+}

@@ -1,0 +1,239 @@
+{
+  "label": "M1",
+  "date": "2026-12-27 15:29:29 MST",
+  "os": "27.2.1",
+  "os_build": "26B131",
+  "machine": "Apple M1",
+  "trials": 5,
+  "settle_s": 3.0,
+  "measure_s": 8.0,
+  "cpu_source": "proc_pid_rusage_ns",
+  "memory_source": "proc_pid_rusage_phys_footprint",
+  "apps": {
+    "original": {
+      "path": "/Users/placeholder/dev/talk-to-me/zig-out/compare/TalkToMeOriginal.app",
+      "executable_bytes": 13982928,
+      "bundle_bytes": 47906816,
+      "samples": [
+        {
+          "launch_s": 0.21856129192747176,
+          "idle_cpu_pct": 0.001348986168765148,
+          "idle_rss_kb": 78960,
+          "idle_phys_kb": 18481,
+          "idle_phys_start_kb": 19057,
+          "startup_peak_phys_kb": 19137,
+          "lifetime_max_phys_end_kb": 19137,
+          "idle_threads": 9,
+          "idle_threads_start": 14,
+          "pid": 95943
+        },
+        {
+          "launch_s": 0.20901629200670868,
+          "idle_cpu_pct": 0.0012831282024181794,
+          "idle_rss_kb": 73888,
+          "idle_phys_kb": 18289,
+          "idle_phys_start_kb": 18433,
+          "startup_peak_phys_kb": 18529,
+          "lifetime_max_phys_end_kb": 18529,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 95965
+        },
+        {
+          "launch_s": 0.20411295897793025,
+          "idle_cpu_pct": 0.0010060578158453256,
+          "idle_rss_kb": 81600,
+          "idle_phys_kb": 18481,
+          "idle_phys_start_kb": 18577,
+          "startup_peak_phys_kb": 18609,
+          "lifetime_max_phys_end_kb": 18609,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 95994
+        },
+        {
+          "launch_s": 0.21580775000620633,
+          "idle_cpu_pct": 0.0013693161893227775,
+          "idle_rss_kb": 82016,
+          "idle_phys_kb": 18913,
+          "idle_phys_start_kb": 19009,
+          "startup_peak_phys_kb": 19105,
+          "lifetime_max_phys_end_kb": 19105,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 96015
+        },
+        {
+          "launch_s": 0.2023559579392895,
+          "idle_cpu_pct": 0.0012741621829301254,
+          "idle_rss_kb": 82064,
+          "idle_phys_kb": 18929,
+          "idle_phys_start_kb": 19057,
+          "startup_peak_phys_kb": 19137,
+          "lifetime_max_phys_end_kb": 19137,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 96034
+        }
+      ],
+      "median": {
+        "launch_s": 0.20901629200670868,
+        "idle_cpu_pct": 0.0012831282024181794,
+        "idle_rss_kb": 81600,
+        "idle_phys_kb": 18481,
+        "startup_peak_phys_kb": 19105,
+        "idle_threads": 9
+      }
+    },
+    "optimized": {
+      "path": "/Users/placeholder/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+      "executable_bytes": 14114752,
+      "bundle_bytes": 48144384,
+      "samples": [
+        {
+          "launch_s": 0.19259141595102847,
+          "idle_cpu_pct": 0.0009293322862162029,
+          "idle_rss_kb": 82224,
+          "idle_phys_kb": 18961,
+          "idle_phys_start_kb": 19153,
+          "startup_peak_phys_kb": 19265,
+          "lifetime_max_phys_end_kb": 19265,
+          "idle_threads": 8,
+          "idle_threads_start": 13,
+          "pid": 96069
+        },
+        {
+          "launch_s": 0.21831262507475913,
+          "idle_cpu_pct": 0.0011483659873256268,
+          "idle_rss_kb": 81536,
+          "idle_phys_kb": 18241,
+          "idle_phys_start_kb": 18465,
+          "startup_peak_phys_kb": 18545,
+          "lifetime_max_phys_end_kb": 18545,
+          "idle_threads": 8,
+          "idle_threads_start": 13,
+          "pid": 96089
+        },
+        {
+          "launch_s": 0.21889912500046194,
+          "idle_cpu_pct": 0.000751555923512106,
+          "idle_rss_kb": 82240,
+          "idle_phys_kb": 18977,
+          "idle_phys_start_kb": 19137,
+          "startup_peak_phys_kb": 19217,
+          "lifetime_max_phys_end_kb": 19217,
+          "idle_threads": 8,
+          "idle_threads_start": 14,
+          "pid": 96108
+        },
+        {
+          "launch_s": 0.2259582079714164,
+          "idle_cpu_pct": 0.0010191633568335818,
+          "idle_rss_kb": 82336,
+          "idle_phys_kb": 19041,
+          "idle_phys_start_kb": 19233,
+          "startup_peak_phys_kb": 19393,
+          "lifetime_max_phys_end_kb": 19393,
+          "idle_threads": 8,
+          "idle_threads_start": 13,
+          "pid": 96129
+        },
+        {
+          "launch_s": 0.20947454206179827,
+          "idle_cpu_pct": 0.0005667069424540802,
+          "idle_rss_kb": 81824,
+          "idle_phys_kb": 18545,
+          "idle_phys_start_kb": 18721,
+          "startup_peak_phys_kb": 18737,
+          "lifetime_max_phys_end_kb": 18737,
+          "idle_threads": 8,
+          "idle_threads_start": 13,
+          "pid": 96148
+        }
+      ],
+      "median": {
+        "launch_s": 0.21831262507475913,
+        "idle_cpu_pct": 0.0009293322862162029,
+        "idle_rss_kb": 82224,
+        "idle_phys_kb": 18961,
+        "startup_peak_phys_kb": 19217,
+        "idle_threads": 8
+      }
+    },
+    "blood": {
+      "path": "/Users/placeholder/dev/talk-to-me/zig-out/TalkToMe.app",
+      "executable_bytes": 12064000,
+      "bundle_bytes": 46010368,
+      "samples": [
+        {
+          "launch_s": 0.07331991591490805,
+          "idle_cpu_pct": 0.0008216506974427682,
+          "idle_rss_kb": 90032,
+          "idle_phys_kb": 27633,
+          "idle_phys_start_kb": 28225,
+          "startup_peak_phys_kb": 28257,
+          "lifetime_max_phys_end_kb": 28257,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 96187
+        },
+        {
+          "launch_s": 0.08361162489745766,
+          "idle_cpu_pct": 0.0006788151913117523,
+          "idle_rss_kb": 92624,
+          "idle_phys_kb": 27553,
+          "idle_phys_start_kb": 27649,
+          "startup_peak_phys_kb": 27681,
+          "lifetime_max_phys_end_kb": 27681,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 96211
+        },
+        {
+          "launch_s": 0.08031554205808789,
+          "idle_cpu_pct": 0.0008082196810592986,
+          "idle_rss_kb": 93056,
+          "idle_phys_kb": 27969,
+          "idle_phys_start_kb": 28081,
+          "startup_peak_phys_kb": 28193,
+          "lifetime_max_phys_end_kb": 28193,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 96234
+        },
+        {
+          "launch_s": 0.08978204196318984,
+          "idle_cpu_pct": 0.0008604621001408895,
+          "idle_rss_kb": 92656,
+          "idle_phys_kb": 27617,
+          "idle_phys_start_kb": 27777,
+          "startup_peak_phys_kb": 27793,
+          "lifetime_max_phys_end_kb": 27793,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 96254
+        },
+        {
+          "launch_s": 0.08631416701246053,
+          "idle_cpu_pct": 0.0009718581498623073,
+          "idle_rss_kb": 93264,
+          "idle_phys_kb": 28225,
+          "idle_phys_start_kb": 28321,
+          "startup_peak_phys_kb": 28353,
+          "lifetime_max_phys_end_kb": 28353,
+          "idle_threads": 9,
+          "idle_threads_start": 13,
+          "pid": 96274
+        }
+      ],
+      "median": {
+        "launch_s": 0.08361162489745766,
+        "idle_cpu_pct": 0.0008216506974427682,
+        "idle_rss_kb": 92656,
+        "idle_phys_kb": 27633,
+        "startup_peak_phys_kb": 28193,
+        "idle_threads": 9
+      }
+    }
+  }
+}

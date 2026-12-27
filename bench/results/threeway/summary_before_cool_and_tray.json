@@ -1,0 +1,1148 @@
+{
+  "meta": {
+    "description": "Original (Swift shell + pre-optimization engine) vs optimized Swift vs optimized Blood, Talk to Me 0.2.0, Kokoro-82M (af_heart, speed 1.0, seed 42)",
+    "date": "2026-12-27",
+    "M1": {
+      "machine": "Apple M1",
+      "os": "27.2.1",
+      "power": "AC, 100%"
+    },
+    "M4": {
+      "machine": "Apple M4",
+      "os": "15.7.7",
+      "power": "Battery, 46-60% discharging",
+      "note": "fanless Air, other apps active; sustained runs throttled"
+    }
+  },
+  "engine": {
+    "M1": {
+      "original": {
+        "docs": {
+          "small.md": {
+            "n": 3,
+            "audio_s": 15.325,
+            "synth_ms": 9248.8,
+            "synth_ms_min": 9229.4,
+            "synth_ms_max": 9303.3,
+            "first_chunk_ms": 1069.8,
+            "rtf": 1.66,
+            "prompt_ms": 129.7,
+            "vocoder_ms": 9118.8,
+            "rss_mb": 405.0,
+            "peak_rss_mb": 392.0,
+            "pipe_us": 140.5,
+            "logs": [
+              "bench/results/threeway/raw/M1/original_small.md_1.log",
+              "bench/results/threeway/raw/M1/original_small.md_2.log",
+              "bench/results/threeway/raw/M1/original_small.md_3.log"
+            ]
+          },
+          "medium.md": {
+            "n": 1,
+            "audio_s": 58.475,
+            "synth_ms": 35100.3,
+            "synth_ms_min": 35100.3,
+            "synth_ms_max": 35100.3,
+            "first_chunk_ms": 1141.6,
+            "rtf": 1.67,
+            "prompt_ms": 433.2,
+            "vocoder_ms": 34666.4,
+            "rss_mb": 398.0,
+            "peak_rss_mb": 391.0,
+            "pipe_us": 800.2,
+            "logs": [
+              "bench/results/threeway/raw/M1/clean_original_medium.md.log"
+            ]
+          },
+          "large.md": {
+            "n": 1,
+            "audio_s": 172.7,
+            "synth_ms": 103417.8,
+            "synth_ms_min": 103417.8,
+            "synth_ms_max": 103417.8,
+            "first_chunk_ms": 1083.5,
+            "rtf": 1.67,
+            "prompt_ms": 1229.2,
+            "vocoder_ms": 102186.1,
+            "rss_mb": 388.0,
+            "peak_rss_mb": 385.0,
+            "pipe_us": 681.4,
+            "logs": [
+              "bench/results/threeway/raw/M1/original_large.md_1.log"
+            ]
+          },
+          "xlarge.md": {
+            "n": 1,
+            "audio_s": 377.775,
+            "synth_ms": 226289.8,
+            "synth_ms_min": 226289.8,
+            "synth_ms_max": 226289.8,
+            "first_chunk_ms": 1148.5,
+            "rtf": 1.67,
+            "prompt_ms": 2788.1,
+            "vocoder_ms": 223507.5,
+            "rss_mb": 416.0,
+            "peak_rss_mb": 400.0,
+            "pipe_us": 228.8,
+            "logs": [
+              "bench/results/threeway/raw/M1/original_xlarge.md_1.log"
+            ]
+          }
+        },
+        "total_synth_ms": 374056.7,
+        "model_load_s": 0.685,
+        "warmup_s": 0.8005,
+        "peak_rss_mb": 391.5
+      },
+      "optimized": {
+        "docs": {
+          "small.md": {
+            "n": 3,
+            "audio_s": 15.325,
+            "synth_ms": 1661.8,
+            "synth_ms_min": 1626.6,
+            "synth_ms_max": 1687.0,
+            "first_chunk_ms": 180.6,
+            "rtf": 9.22,
+            "prompt_ms": 116.2,
+            "vocoder_ms": 1542.3,
+            "rss_mb": 444.0,
+            "peak_rss_mb": 427.0,
+            "pipe_us": 107.7,
+            "logs": [
+              "bench/results/threeway/raw/M1/optimized_small.md_1.log",
+              "bench/results/threeway/raw/M1/optimized_small.md_2.log",
+              "bench/results/threeway/raw/M1/optimized_small.md_3.log"
+            ],
+            "speedup_vs_original": 5.5655313515465155
+          },
+          "medium.md": {
+            "n": 1,
+            "audio_s": 58.475,
+            "synth_ms": 6191.0,
+            "synth_ms_min": 6191.0,
+            "synth_ms_max": 6191.0,
+            "first_chunk_ms": 188.9,
+            "rtf": 9.44,
+            "prompt_ms": 476.1,
+            "vocoder_ms": 5714.6,
+            "rss_mb": 456.0,
+            "peak_rss_mb": 435.0,
+            "pipe_us": 223.6,
+            "logs": [
+              "bench/results/threeway/raw/M1/clean_optimized_medium.md.log"
+            ],
+            "speedup_vs_original": 5.669568728799871
+          },
+          "large.md": {
+            "n": 1,
+            "audio_s": 172.7,
+            "synth_ms": 17977.7,
+            "synth_ms_min": 17977.7,
+            "synth_ms_max": 17977.7,
+            "first_chunk_ms": 184.9,
+            "rtf": 9.6,
+            "prompt_ms": 1364.9,
+            "vocoder_ms": 16611.7,
+            "rss_mb": 448.0,
+            "peak_rss_mb": 427.0,
+            "pipe_us": 240.4,
+            "logs": [
+              "bench/results/threeway/raw/M1/optimized_large.md_1.log"
+            ],
+            "speedup_vs_original": 5.752560116143889
+          },
+          "xlarge.md": {
+            "n": 1,
+            "audio_s": 377.775,
+            "synth_ms": 39687.2,
+            "synth_ms_min": 39687.2,
+            "synth_ms_max": 39687.2,
+            "first_chunk_ms": 220.8,
+            "rtf": 9.51,
+            "prompt_ms": 3178.7,
+            "vocoder_ms": 36507.2,
+            "rss_mb": 446.0,
+            "peak_rss_mb": 435.0,
+            "pipe_us": 248.0,
+            "logs": [
+              "bench/results/threeway/raw/M1/optimized_xlarge.md_1.log"
+            ],
+            "speedup_vs_original": 5.701833336692939
+          }
+        },
+        "total_synth_ms": 65517.7,
+        "model_load_s": 0.6315,
+        "warmup_s": 0.1445,
+        "peak_rss_mb": 431.0,
+        "total_speedup_vs_original": 5.709246508958648
+      },
+      "blood": {
+        "docs": {
+          "small.md": {
+            "n": 3,
+            "audio_s": 15.325,
+            "synth_ms": 1597.0,
+            "synth_ms_min": 1571.0,
+            "synth_ms_max": 1639.0,
+            "first_chunk_ms": 175.0,
+            "rtf": 9.59,
+            "prompt_ms": 118.0,
+            "vocoder_ms": 1475.0,
+            "rss_mb": 447.0,
+            "peak_rss_mb": 430.0,
+            "pipe_us": 3.0,
+            "logs": [
+              "bench/results/threeway/raw/M1/blood_small.md_1.log",
+              "bench/results/threeway/raw/M1/blood_small.md_2.log",
+              "bench/results/threeway/raw/M1/blood_small.md_3.log"
+            ],
+            "speedup_vs_original": 5.791358797745773
+          },
+          "medium.md": {
+            "n": 1,
+            "audio_s": 58.475,
+            "synth_ms": 5995.0,
+            "synth_ms_min": 5995.0,
+            "synth_ms_max": 5995.0,
+            "first_chunk_ms": 184.0,
+            "rtf": 9.74,
+            "prompt_ms": 482.0,
+            "vocoder_ms": 5500.0,
+            "rss_mb": 451.0,
+            "peak_rss_mb": 430.0,
+            "pipe_us": 11.0,
+            "logs": [
+              "bench/results/threeway/raw/M1/clean_blood_medium.md.log"
+            ],
+            "speedup_vs_original": 5.854929107589658
+          },
+          "large.md": {
+            "n": 1,
+            "audio_s": 172.7,
+            "synth_ms": 17438.0,
+            "synth_ms_min": 17438.0,
+            "synth_ms_max": 17438.0,
+            "first_chunk_ms": 185.0,
+            "rtf": 9.89,
+            "prompt_ms": 1309.0,
+            "vocoder_ms": 16091.0,
+            "rss_mb": 443.0,
+            "peak_rss_mb": 429.0,
+            "pipe_us": 25.0,
+            "logs": [
+              "bench/results/threeway/raw/M1/blood_large.md_1.log"
+            ],
+            "speedup_vs_original": 5.930599839431127
+          },
+          "xlarge.md": {
+            "n": 1,
+            "audio_s": 377.775,
+            "synth_ms": 38524.0,
+            "synth_ms_min": 38524.0,
+            "synth_ms_max": 38524.0,
+            "first_chunk_ms": 218.0,
+            "rtf": 9.8,
+            "prompt_ms": 3195.0,
+            "vocoder_ms": 35257.0,
+            "rss_mb": 451.0,
+            "peak_rss_mb": 430.0,
+            "pipe_us": 34.0,
+            "logs": [
+              "bench/results/threeway/raw/M1/blood_xlarge.md_1.log"
+            ],
+            "speedup_vs_original": 5.873995431419375
+          }
+        },
+        "total_synth_ms": 63554.0,
+        "model_load_s": 0.5945,
+        "warmup_s": 0.1375,
+        "peak_rss_mb": 430.0,
+        "total_speedup_vs_original": 5.88565157189162
+      }
+    },
+    "M4": {
+      "original": {
+        "docs": {
+          "small.md": {
+            "n": 3,
+            "audio_s": 15.325,
+            "synth_ms": 5619.2,
+            "synth_ms_min": 5615.1,
+            "synth_ms_max": 5644.3,
+            "first_chunk_ms": 631.8,
+            "rtf": 2.73,
+            "prompt_ms": 56.4,
+            "vocoder_ms": 5562.8,
+            "rss_mb": 432.0,
+            "peak_rss_mb": 429.0,
+            "pipe_us": 21.0,
+            "logs": [
+              "bench/results/threeway/raw/M4/original_small.md_1.log",
+              "bench/results/threeway/raw/M4/original_small.md_2.log",
+              "bench/results/threeway/raw/M4/original_small.md_3.log"
+            ]
+          },
+          "medium.md": {
+            "n": 1,
+            "audio_s": 58.475,
+            "synth_ms": 21794.6,
+            "synth_ms_min": 21794.6,
+            "synth_ms_max": 21794.6,
+            "first_chunk_ms": 675.6,
+            "rtf": 2.68,
+            "prompt_ms": 212.7,
+            "vocoder_ms": 21582.0,
+            "rss_mb": 481.0,
+            "peak_rss_mb": 470.0,
+            "pipe_us": 63.3,
+            "logs": [
+              "bench/results/threeway/raw/M4/original_medium.md_1.log"
+            ]
+          },
+          "large.md": {
+            "n": 1,
+            "audio_s": 172.7,
+            "synth_ms": 70444.1,
+            "synth_ms_min": 70444.1,
+            "synth_ms_max": 70444.1,
+            "first_chunk_ms": 656.4,
+            "rtf": 2.45,
+            "prompt_ms": 692.0,
+            "vocoder_ms": 69752.4,
+            "rss_mb": 454.0,
+            "peak_rss_mb": 447.0,
+            "pipe_us": 100.0,
+            "logs": [
+              "bench/results/threeway/raw/M4/original_large.md_1.log"
+            ]
+          },
+          "xlarge.md": {
+            "n": 1,
+            "audio_s": 377.775,
+            "synth_ms": 179371.0,
+            "synth_ms_min": 179371.0,
+            "synth_ms_max": 179371.0,
+            "first_chunk_ms": 924.9,
+            "rtf": 2.11,
+            "prompt_ms": 1605.4,
+            "vocoder_ms": 177725.4,
+            "rss_mb": 448.0,
+            "peak_rss_mb": 422.0,
+            "pipe_us": 89.9,
+            "logs": [
+              "bench/results/threeway/raw/M4/original_xlarge.md_1.log"
+            ]
+          }
+        },
+        "total_synth_ms": 277228.9,
+        "model_load_s": 0.5235000000000001,
+        "warmup_s": 0.505,
+        "peak_rss_mb": 438.0
+      },
+      "optimized": {
+        "docs": {
+          "small.md": {
+            "n": 3,
+            "audio_s": 15.325,
+            "synth_ms": 1101.0,
+            "synth_ms_min": 1090.6,
+            "synth_ms_max": 1109.9,
+            "first_chunk_ms": 123.9,
+            "rtf": 13.92,
+            "prompt_ms": 55.9,
+            "vocoder_ms": 1045.4,
+            "rss_mb": 483.0,
+            "peak_rss_mb": 471.0,
+            "pipe_us": 49.3,
+            "logs": [
+              "bench/results/threeway/raw/M4/optimized_small.md_1.log",
+              "bench/results/threeway/raw/M4/optimized_small.md_2.log",
+              "bench/results/threeway/raw/M4/optimized_small.md_3.log"
+            ],
+            "speedup_vs_original": 5.103723887375113
+          },
+          "medium.md": {
+            "n": 1,
+            "audio_s": 58.475,
+            "synth_ms": 4013.1,
+            "synth_ms_min": 4013.1,
+            "synth_ms_max": 4013.1,
+            "first_chunk_ms": 129.2,
+            "rtf": 14.57,
+            "prompt_ms": 207.8,
+            "vocoder_ms": 3805.2,
+            "rss_mb": 468.0,
+            "peak_rss_mb": 448.0,
+            "pipe_us": 23.2,
+            "logs": [
+              "bench/results/threeway/raw/M4/optimized_medium.md_1.log"
+            ],
+            "speedup_vs_original": 5.430863920659839
+          },
+          "large.md": {
+            "n": 1,
+            "audio_s": 172.7,
+            "synth_ms": 12402.1,
+            "synth_ms_min": 12402.1,
+            "synth_ms_max": 12402.1,
+            "first_chunk_ms": 128.0,
+            "rtf": 13.93,
+            "prompt_ms": 637.2,
+            "vocoder_ms": 11764.7,
+            "rss_mb": 477.0,
+            "peak_rss_mb": 466.0,
+            "pipe_us": 64.9,
+            "logs": [
+              "bench/results/threeway/raw/M4/optimized_large.md_1.log"
+            ],
+            "speedup_vs_original": 5.6800138686190245
+          },
+          "xlarge.md": {
+            "n": 3,
+            "audio_s": 377.775,
+            "synth_ms": 40007.3,
+            "synth_ms_min": 36641.1,
+            "synth_ms_max": 45132.5,
+            "first_chunk_ms": 190.2,
+            "rtf": 9.44,
+            "prompt_ms": 2060.5,
+            "vocoder_ms": 37945.9,
+            "rss_mb": 517.0,
+            "peak_rss_mb": 500.0,
+            "pipe_us": 91.0,
+            "logs": [
+              "bench/results/threeway/raw/M4/optimized_xlarge.md_1.log",
+              "bench/results/threeway/raw/M4_ob/optimized_xlarge.md_1.log",
+              "bench/results/threeway/raw/M4_ob/optimized_xlarge.md_2.log"
+            ],
+            "speedup_vs_original": 4.483456769139631
+          }
+        },
+        "total_synth_ms": 57523.5,
+        "model_load_s": 0.5285,
+        "warmup_s": 0.119,
+        "peak_rss_mb": 468.5,
+        "total_speedup_vs_original": 4.819402505063149
+      },
+      "blood": {
+        "docs": {
+          "small.md": {
+            "n": 3,
+            "audio_s": 15.325,
+            "synth_ms": 1062.0,
+            "synth_ms_min": 1061.0,
+            "synth_ms_max": 1084.0,
+            "first_chunk_ms": 122.0,
+            "rtf": 14.42,
+            "prompt_ms": 53.0,
+            "vocoder_ms": 1004.0,
+            "rss_mb": 491.0,
+            "peak_rss_mb": 477.0,
+            "pipe_us": 2.0,
+            "logs": [
+              "bench/results/threeway/raw/M4/blood_small.md_1.log",
+              "bench/results/threeway/raw/M4/blood_small.md_2.log",
+              "bench/results/threeway/raw/M4/blood_small.md_3.log"
+            ],
+            "speedup_vs_original": 5.291148775894539
+          },
+          "medium.md": {
+            "n": 1,
+            "audio_s": 58.475,
+            "synth_ms": 3985.0,
+            "synth_ms_min": 3985.0,
+            "synth_ms_max": 3985.0,
+            "first_chunk_ms": 144.0,
+            "rtf": 14.67,
+            "prompt_ms": 205.0,
+            "vocoder_ms": 3766.0,
+            "rss_mb": 506.0,
+            "peak_rss_mb": 493.0,
+            "pipe_us": 7.0,
+            "logs": [
+              "bench/results/threeway/raw/M4/blood_medium.md_1.log"
+            ],
+            "speedup_vs_original": 5.469159347553324
+          },
+          "large.md": {
+            "n": 1,
+            "audio_s": 172.7,
+            "synth_ms": 11629.0,
+            "synth_ms_min": 11629.0,
+            "synth_ms_max": 11629.0,
+            "first_chunk_ms": 128.0,
+            "rtf": 14.84,
+            "prompt_ms": 600.0,
+            "vocoder_ms": 10989.0,
+            "rss_mb": 449.0,
+            "peak_rss_mb": 431.0,
+            "pipe_us": 11.0,
+            "logs": [
+              "bench/results/threeway/raw/M4/blood_large.md_1.log"
+            ],
+            "speedup_vs_original": 6.057623183420759
+          },
+          "xlarge.md": {
+            "n": 3,
+            "audio_s": 377.775,
+            "synth_ms": 42630.0,
+            "synth_ms_min": 38594.0,
+            "synth_ms_max": 44970.0,
+            "first_chunk_ms": 166.0,
+            "rtf": 8.86,
+            "prompt_ms": 2287.0,
+            "vocoder_ms": 40113.0,
+            "rss_mb": 467.0,
+            "peak_rss_mb": 455.0,
+            "pipe_us": 15.0,
+            "logs": [
+              "bench/results/threeway/raw/M4/blood_xlarge.md_1.log",
+              "bench/results/threeway/raw/M4_ob/blood_xlarge.md_1.log",
+              "bench/results/threeway/raw/M4_ob/blood_xlarge.md_2.log"
+            ],
+            "speedup_vs_original": 4.207623739150833
+          }
+        },
+        "total_synth_ms": 59306.0,
+        "model_load_s": 0.5825,
+        "warmup_s": 0.11599999999999999,
+        "peak_rss_mb": 466.0,
+        "total_speedup_vs_original": 4.674550635686103
+      }
+    }
+  },
+  "app_shell": {
+    "M1": {
+      "original": {
+        "path": "/Users/placeholder/dev/talk-to-me/zig-out/compare/TalkToMeOriginal.app",
+        "executable_bytes": 13982928,
+        "bundle_bytes": 47939584,
+        "samples": [
+          {
+            "launch_s": 0.2088420840445906,
+            "idle_cpu_pct": 0.0013826475910982874,
+            "idle_rss_kb": 81856,
+            "idle_phys_kb": 18689,
+            "idle_phys_start_kb": 18833,
+            "startup_peak_phys_kb": 18929,
+            "lifetime_max_phys_end_kb": 18929,
+            "idle_threads": 9,
+            "idle_threads_start": 13,
+            "pid": 90432
+          },
+          {
+            "launch_s": 0.20709604199510068,
+            "idle_cpu_pct": 0.0010695961805485075,
+            "idle_rss_kb": 82128,
+            "idle_phys_kb": 18849,
+            "idle_phys_start_kb": 19137,
+            "startup_peak_phys_kb": 19345,
+            "lifetime_max_phys_end_kb": 19345,
+            "idle_threads": 10,
+            "idle_threads_start": 14,
+            "pid": 90454
+          },
+          {
+            "launch_s": 0.21313262509647757,
+            "idle_cpu_pct": 0.001110252240414584,
+            "idle_rss_kb": 81328,
+            "idle_phys_kb": 18065,
+            "idle_phys_start_kb": 18225,
+            "startup_peak_phys_kb": 18497,
+            "lifetime_max_phys_end_kb": 18497,
+            "idle_threads": 9,
+            "idle_threads_start": 13,
+            "pid": 90473
+          },
+          {
+            "launch_s": 0.2253017919138074,
+            "idle_cpu_pct": 0.0010709087302331534,
+            "idle_rss_kb": 81504,
+            "idle_phys_kb": 18369,
+            "idle_phys_start_kb": 18513,
+            "startup_peak_phys_kb": 18545,
+            "lifetime_max_phys_end_kb": 18545,
+            "idle_threads": 9,
+            "idle_threads_start": 13,
+            "pid": 90492
+          },
+          {
+            "launch_s": 0.2213428330142051,
+            "idle_cpu_pct": 0.000903933933903027,
+            "idle_rss_kb": 81696,
+            "idle_phys_kb": 18561,
+            "idle_phys_start_kb": 18753,
+            "startup_peak_phys_kb": 18785,
+            "lifetime_max_phys_end_kb": 18785,
+            "idle_threads": 9,
+            "idle_threads_start": 13,
+            "pid": 90511
+          }
+        ],
+        "median": {
+          "launch_s": 0.21313262509647757,
+          "idle_cpu_pct": 0.0010709087302331534,
+          "idle_rss_kb": 81696,
+          "idle_phys_kb": 18561,
+          "startup_peak_phys_kb": 18785,
+          "idle_threads": 9
+        }
+      },
+      "optimized": {
+        "path": "/Users/placeholder/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+        "executable_bytes": 14114752,
+        "bundle_bytes": 48144384,
+        "samples": [
+          {
+            "launch_s": 0.22619458299595863,
+            "idle_cpu_pct": 0.0008244588503806788,
+            "idle_rss_kb": 81520,
+            "idle_phys_kb": 18209,
+            "idle_phys_start_kb": 18401,
+            "startup_peak_phys_kb": 18497,
+            "lifetime_max_phys_end_kb": 18497,
+            "idle_threads": 8,
+            "idle_threads_start": 13,
+            "pid": 90544
+          },
+          {
+            "launch_s": 0.22705887502525002,
+            "idle_cpu_pct": 0.0009153791084201126,
+            "idle_rss_kb": 82096,
+            "idle_phys_kb": 18785,
+            "idle_phys_start_kb": 19089,
+            "startup_peak_phys_kb": 19121,
+            "lifetime_max_phys_end_kb": 19121,
+            "idle_threads": 8,
+            "idle_threads_start": 13,
+            "pid": 90564
+          },
+          {
+            "launch_s": 0.2261542909545824,
+            "idle_cpu_pct": 0.0007914160600440123,
+            "idle_rss_kb": 82064,
+            "idle_phys_kb": 18753,
+            "idle_phys_start_kb": 19009,
+            "startup_peak_phys_kb": 19057,
+            "lifetime_max_phys_end_kb": 19057,
+            "idle_threads": 8,
+            "idle_threads_start": 14,
+            "pid": 90583
+          },
+          {
+            "launch_s": 0.22816570801660419,
+            "idle_cpu_pct": 0.0009267729552017972,
+            "idle_rss_kb": 82064,
+            "idle_phys_kb": 18609,
+            "idle_phys_start_kb": 18993,
+            "startup_peak_phys_kb": 19025,
+            "lifetime_max_phys_end_kb": 19025,
+            "idle_threads": 8,
+            "idle_threads_start": 13,
+            "pid": 90603
+          },
+          {
+            "launch_s": 0.2188825000775978,
+            "idle_cpu_pct": 0.00098741333055644,
+            "idle_rss_kb": 82000,
+            "idle_phys_kb": 18689,
+            "idle_phys_start_kb": 18945,
+            "startup_peak_phys_kb": 19009,
+            "lifetime_max_phys_end_kb": 19009,
+            "idle_threads": 8,
+            "idle_threads_start": 13,
+            "pid": 90623
+          }
+        ],
+        "median": {
+          "launch_s": 0.22619458299595863,
+          "idle_cpu_pct": 0.0009153791084201126,
+          "idle_rss_kb": 82064,
+          "idle_phys_kb": 18689,
+          "startup_peak_phys_kb": 19025,
+          "idle_threads": 8
+        }
+      },
+      "blood": {
+        "path": "/Users/placeholder/dev/talk-to-me/zig-out/TalkToMe.app",
+        "executable_bytes": 12063952,
+        "bundle_bytes": 46010368,
+        "samples": [
+          {
+            "launch_s": 0.08645162498578429,
+            "idle_cpu_pct": 0.0010242543277820075,
+            "idle_rss_kb": 95888,
+            "idle_phys_kb": 48353,
+            "idle_phys_start_kb": 48929,
+            "startup_peak_phys_kb": 55761,
+            "lifetime_max_phys_end_kb": 55761,
+            "idle_threads": 10,
+            "idle_threads_start": 14,
+            "pid": 90659
+          },
+          {
+            "launch_s": 0.09006979095283896,
+            "idle_cpu_pct": 0.0009558475574585846,
+            "idle_rss_kb": 99136,
+            "idle_phys_kb": 48801,
+            "idle_phys_start_kb": 55505,
+            "startup_peak_phys_kb": 55729,
+            "lifetime_max_phys_end_kb": 55729,
+            "idle_threads": 9,
+            "idle_threads_start": 14,
+            "pid": 90678
+          },
+          {
+            "launch_s": 0.09409099991898984,
+            "idle_cpu_pct": 0.000867755548217259,
+            "idle_rss_kb": 98752,
+            "idle_phys_kb": 48241,
+            "idle_phys_start_kb": 48465,
+            "startup_peak_phys_kb": 55313,
+            "lifetime_max_phys_end_kb": 55313,
+            "idle_threads": 9,
+            "idle_threads_start": 14,
+            "pid": 90697
+          },
+          {
+            "launch_s": 0.09357383300084621,
+            "idle_cpu_pct": 0.001024433931627795,
+            "idle_rss_kb": 98864,
+            "idle_phys_kb": 48721,
+            "idle_phys_start_kb": 48897,
+            "startup_peak_phys_kb": 55617,
+            "lifetime_max_phys_end_kb": 55617,
+            "idle_threads": 9,
+            "idle_threads_start": 14,
+            "pid": 90720
+          },
+          {
+            "launch_s": 0.09277991694398224,
+            "idle_cpu_pct": 0.0010768073785008723,
+            "idle_rss_kb": 98992,
+            "idle_phys_kb": 48561,
+            "idle_phys_start_kb": 48705,
+            "startup_peak_phys_kb": 55505,
+            "lifetime_max_phys_end_kb": 55505,
+            "idle_threads": 9,
+            "idle_threads_start": 14,
+            "pid": 90740
+          }
+        ],
+        "median": {
+          "launch_s": 0.09277991694398224,
+          "idle_cpu_pct": 0.0010242543277820075,
+          "idle_rss_kb": 98864,
+          "idle_phys_kb": 48561,
+          "startup_peak_phys_kb": 55617,
+          "idle_threads": 9
+        }
+      }
+    },
+    "M4": {
+      "original": {
+        "path": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeOriginal.app",
+        "executable_bytes": 14082720,
+        "bundle_bytes": 48009216,
+        "samples": [
+          {
+            "launch_s": 0.09576308296527714,
+            "idle_cpu_pct": 0.0002011329635872844,
+            "idle_rss_kb": 62496,
+            "idle_phys_kb": 19969,
+            "idle_phys_start_kb": 20017,
+            "startup_peak_phys_kb": 20081,
+            "lifetime_max_phys_end_kb": 20081,
+            "idle_threads": 7,
+            "idle_threads_start": 8,
+            "pid": 93785
+          },
+          {
+            "launch_s": 0.17307704099221155,
+            "idle_cpu_pct": 0.00039771237275844346,
+            "idle_rss_kb": 70432,
+            "idle_phys_kb": 16913,
+            "idle_phys_start_kb": 16865,
+            "startup_peak_phys_kb": 16881,
+            "lifetime_max_phys_end_kb": 16929,
+            "idle_threads": 5,
+            "idle_threads_start": 7,
+            "pid": 93836
+          },
+          {
+            "launch_s": 0.08214191696606576,
+            "idle_cpu_pct": 0.0001399151884176201,
+            "idle_rss_kb": 70272,
+            "idle_phys_kb": 19825,
+            "idle_phys_start_kb": 19873,
+            "startup_peak_phys_kb": 19921,
+            "lifetime_max_phys_end_kb": 19921,
+            "idle_threads": 7,
+            "idle_threads_start": 9,
+            "pid": 93879
+          },
+          {
+            "launch_s": 0.16100737499073148,
+            "idle_cpu_pct": 0.00030317979667903935,
+            "idle_rss_kb": 62096,
+            "idle_phys_kb": 16881,
+            "idle_phys_start_kb": 16945,
+            "startup_peak_phys_kb": 16961,
+            "lifetime_max_phys_end_kb": 16961,
+            "idle_threads": 5,
+            "idle_threads_start": 7,
+            "pid": 93959
+          },
+          {
+            "launch_s": 0.04434166703140363,
+            "idle_cpu_pct": 0.00015860322519010338,
+            "idle_rss_kb": 66944,
+            "idle_phys_kb": 19697,
+            "idle_phys_start_kb": 19745,
+            "startup_peak_phys_kb": 19793,
+            "lifetime_max_phys_end_kb": 19793,
+            "idle_threads": 7,
+            "idle_threads_start": 8,
+            "pid": 94116
+          }
+        ],
+        "median": {
+          "launch_s": 0.09576308296527714,
+          "idle_cpu_pct": 0.0002011329635872844,
+          "idle_rss_kb": 66944,
+          "idle_phys_kb": 19697,
+          "startup_peak_phys_kb": 19793,
+          "idle_threads": 7
+        }
+      },
+      "optimized": {
+        "path": "/Users/daniel/dev/talk-to-me/zig-out/compare/TalkToMeSwift.app",
+        "executable_bytes": 14114752,
+        "bundle_bytes": 48144384,
+        "samples": [
+          {
+            "launch_s": 0.14282966702012345,
+            "idle_cpu_pct": 0.0007353402895012455,
+            "idle_rss_kb": 67328,
+            "idle_phys_kb": 17905,
+            "idle_phys_start_kb": 17649,
+            "startup_peak_phys_kb": 17681,
+            "lifetime_max_phys_end_kb": 17905,
+            "idle_threads": 8,
+            "idle_threads_start": 9,
+            "pid": 94322
+          },
+          {
+            "launch_s": 0.12191633303882554,
+            "idle_cpu_pct": 0.0006305948557792744,
+            "idle_rss_kb": 67344,
+            "idle_phys_kb": 17777,
+            "idle_phys_start_kb": 17665,
+            "startup_peak_phys_kb": 17681,
+            "lifetime_max_phys_end_kb": 17793,
+            "idle_threads": 8,
+            "idle_threads_start": 9,
+            "pid": 94413
+          },
+          {
+            "launch_s": 0.19750237499829382,
+            "idle_cpu_pct": 0.00034223619687024254,
+            "idle_rss_kb": 66592,
+            "idle_phys_kb": 18017,
+            "idle_phys_start_kb": 18033,
+            "startup_peak_phys_kb": 18081,
+            "lifetime_max_phys_end_kb": 18097,
+            "idle_threads": 8,
+            "idle_threads_start": 9,
+            "pid": 94433
+          },
+          {
+            "launch_s": 0.17899120901711285,
+            "idle_cpu_pct": 0.0003776503939674194,
+            "idle_rss_kb": 68288,
+            "idle_phys_kb": 17281,
+            "idle_phys_start_kb": 17345,
+            "startup_peak_phys_kb": 17377,
+            "lifetime_max_phys_end_kb": 17377,
+            "idle_threads": 8,
+            "idle_threads_start": 9,
+            "pid": 94442
+          },
+          {
+            "launch_s": 0.152863499999512,
+            "idle_cpu_pct": 0.0005887462025116631,
+            "idle_rss_kb": 67104,
+            "idle_phys_kb": 17873,
+            "idle_phys_start_kb": 17937,
+            "startup_peak_phys_kb": 17969,
+            "lifetime_max_phys_end_kb": 17969,
+            "idle_threads": 8,
+            "idle_threads_start": 9,
+            "pid": 94451
+          }
+        ],
+        "median": {
+          "launch_s": 0.152863499999512,
+          "idle_cpu_pct": 0.0005887462025116631,
+          "idle_rss_kb": 67328,
+          "idle_phys_kb": 17873,
+          "startup_peak_phys_kb": 17681,
+          "idle_threads": 8
+        }
+      },
+      "blood": {
+        "path": "/Users/daniel/dev/talk-to-me/zig-out/TalkToMe.app",
+        "executable_bytes": 12063952,
+        "bundle_bytes": 46010368,
+        "samples": [
+          {
+            "launch_s": 0.05875345895765349,
+            "idle_cpu_pct": 0.0006638559550555021,
+            "idle_rss_kb": 71328,
+            "idle_phys_kb": 61729,
+            "idle_phys_start_kb": 61697,
+            "startup_peak_phys_kb": 142065,
+            "lifetime_max_phys_end_kb": 142065,
+            "idle_threads": 9,
+            "idle_threads_start": 10,
+            "pid": 94469
+          },
+          {
+            "launch_s": 0.08043033303692937,
+            "idle_cpu_pct": 0.0005017908738711621,
+            "idle_rss_kb": 67632,
+            "idle_phys_kb": 58001,
+            "idle_phys_start_kb": 62033,
+            "startup_peak_phys_kb": 142401,
+            "lifetime_max_phys_end_kb": 142401,
+            "idle_threads": 9,
+            "idle_threads_start": 10,
+            "pid": 94477
+          },
+          {
+            "launch_s": 0.07800016703549773,
+            "idle_cpu_pct": 0.0005464702446083163,
+            "idle_rss_kb": 67968,
+            "idle_phys_kb": 57297,
+            "idle_phys_start_kb": 61345,
+            "startup_peak_phys_kb": 141745,
+            "lifetime_max_phys_end_kb": 141745,
+            "idle_threads": 11,
+            "idle_threads_start": 11,
+            "pid": 94485
+          },
+          {
+            "launch_s": 0.081835291988682,
+            "idle_cpu_pct": 0.0005737156380827374,
+            "idle_rss_kb": 82512,
+            "idle_phys_kb": 57761,
+            "idle_phys_start_kb": 61937,
+            "startup_peak_phys_kb": 142353,
+            "lifetime_max_phys_end_kb": 142353,
+            "idle_threads": 9,
+            "idle_threads_start": 10,
+            "pid": 94504
+          },
+          {
+            "launch_s": 0.07795820804312825,
+            "idle_cpu_pct": 0.0008169071222697656,
+            "idle_rss_kb": 63776,
+            "idle_phys_kb": 57889,
+            "idle_phys_start_kb": 62097,
+            "startup_peak_phys_kb": 142401,
+            "lifetime_max_phys_end_kb": 142401,
+            "idle_threads": 9,
+            "idle_threads_start": 10,
+            "pid": 94513
+          }
+        ],
+        "median": {
+          "launch_s": 0.07800016703549773,
+          "idle_cpu_pct": 0.0005737156380827374,
+          "idle_rss_kb": 67968,
+          "idle_phys_kb": 57889,
+          "startup_peak_phys_kb": 142353,
+          "idle_threads": 9
+        }
+      }
+    }
+  },
+  "packaging_M4": {
+    "original": {
+      "bundle_kb_du": 47939584,
+      "bundle_bytes_apparent": 47803953,
+      "executable_bytes": 13982928,
+      "dmg_bytes": 19516507,
+      "zip_bytes": 16198241,
+      "linked_libs": 41,
+      "linked_lib_paths": [
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "/System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit",
+        "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+        "/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox",
+        "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
+        "/System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement",
+        "/usr/lib/libc++.1.dylib",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio",
+        "/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation",
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+        "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
+        "/System/Library/Frameworks/Combine.framework/Versions/A/Combine",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+        "/System/Library/Frameworks/Speech.framework/Versions/A/Speech",
+        "/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI",
+        "/System/Library/Frameworks/Symbols.framework/Versions/A/Symbols",
+        "/usr/lib/swift/libswiftAVFoundation.dylib",
+        "/usr/lib/swift/libswiftCore.dylib",
+        "/usr/lib/swift/libswiftCoreAudio.dylib",
+        "/usr/lib/swift/libswiftCoreFoundation.dylib",
+        "/usr/lib/swift/libswiftCoreImage.dylib",
+        "/usr/lib/swift/libswiftCoreMIDI.dylib",
+        "/usr/lib/swift/libswiftDarwin.dylib",
+        "/usr/lib/swift/libswiftDispatch.dylib",
+        "/usr/lib/swift/libswiftIOKit.dylib",
+        "/usr/lib/swift/libswiftMetal.dylib",
+        "/usr/lib/swift/libswiftOSLog.dylib",
+        "/usr/lib/swift/libswiftObjectiveC.dylib",
+        "/usr/lib/swift/libswiftQuartzCore.dylib",
+        "/usr/lib/swift/libswiftSpatial.dylib",
+        "/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib",
+        "/usr/lib/swift/libswiftXPC.dylib",
+        "/usr/lib/swift/libswift_Concurrency.dylib",
+        "/usr/lib/swift/libswiftos.dylib",
+        "/usr/lib/swift/libswiftsimd.dylib"
+      ],
+      "resources_bytes": 33799482,
+      "shaders_bytes": 19281333,
+      "cli_bytes": 13616632,
+      "swift_runtime_libs": 19
+    },
+    "optimized": {
+      "bundle_kb_du": 48144384,
+      "bundle_bytes_apparent": 47981847,
+      "executable_bytes": 14114752,
+      "dmg_bytes": 19767585,
+      "zip_bytes": 16371299,
+      "linked_libs": 41,
+      "linked_lib_paths": [
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "/System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit",
+        "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+        "/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox",
+        "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
+        "/System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement",
+        "/usr/lib/libc++.1.dylib",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio",
+        "/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation",
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+        "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
+        "/System/Library/Frameworks/Combine.framework/Versions/A/Combine",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+        "/System/Library/Frameworks/Speech.framework/Versions/A/Speech",
+        "/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI",
+        "/System/Library/Frameworks/Symbols.framework/Versions/A/Symbols",
+        "/usr/lib/swift/libswiftAVFoundation.dylib",
+        "/usr/lib/swift/libswiftCore.dylib",
+        "/usr/lib/swift/libswiftCoreAudio.dylib",
+        "/usr/lib/swift/libswiftCoreFoundation.dylib",
+        "/usr/lib/swift/libswiftCoreImage.dylib",
+        "/usr/lib/swift/libswiftCoreMIDI.dylib",
+        "/usr/lib/swift/libswiftDarwin.dylib",
+        "/usr/lib/swift/libswiftDispatch.dylib",
+        "/usr/lib/swift/libswiftIOKit.dylib",
+        "/usr/lib/swift/libswiftMetal.dylib",
+        "/usr/lib/swift/libswiftOSLog.dylib",
+        "/usr/lib/swift/libswiftObjectiveC.dylib",
+        "/usr/lib/swift/libswiftQuartzCore.dylib",
+        "/usr/lib/swift/libswiftSpatial.dylib",
+        "/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib",
+        "/usr/lib/swift/libswiftXPC.dylib",
+        "/usr/lib/swift/libswift_Concurrency.dylib",
+        "/usr/lib/swift/libswiftos.dylib",
+        "/usr/lib/swift/libswiftsimd.dylib"
+      ],
+      "resources_bytes": 33842380,
+      "shaders_bytes": 19288479,
+      "cli_bytes": 13636872,
+      "swift_runtime_libs": 19
+    },
+    "blood": {
+      "bundle_kb_du": 46010368,
+      "bundle_bytes_apparent": 45907293,
+      "executable_bytes": 12063952,
+      "dmg_bytes": 19054619,
+      "zip_bytes": 16603425,
+      "linked_libs": 27,
+      "linked_lib_paths": [
+        "/usr/lib/libc++.1.dylib",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+        "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
+        "/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation",
+        "/System/Library/Frameworks/Speech.framework/Versions/A/Speech",
+        "/System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement",
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "/System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit",
+        "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+        "/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox",
+        "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
+        "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
+        "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO",
+        "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers",
+        "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+        "/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications",
+        "/usr/lib/libSystem.B.dylib",
+        "/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "resources_bytes": 33827876,
+      "shaders_bytes": 19288479,
+      "cli_bytes": 13636872,
+      "swift_runtime_libs": 0
+    }
+  },
+  "historical_M4": {
+    "source": "bench/results/M4_baseline.txt and M4_optimized.txt (earlier AC capture)",
+    "original_total_s": 338.7,
+    "optimized_total_s": 47.8,
+    "total_speedup": 7.09,
+    "docs_ms": {
+      "small.md": {
+        "original": 6725.0,
+        "optimized": 1064.6
+      },
+      "medium.md": {
+        "original": 28145.5,
+        "optimized": 3965.5
+      },
+      "large.md": {
+        "original": 97693.2,
+        "optimized": 13001.5
+      },
+      "xlarge.md": {
+        "original": 206156.7,
+        "optimized": 29756.6
+      }
+    }
+  }
+}

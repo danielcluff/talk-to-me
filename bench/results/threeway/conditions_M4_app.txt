@@ -1,0 +1,8 @@
+Sun Dec 27 15:26:17 MST 2026
+15:26  up 8 days, 15:12, 10 users, load averages: 3.52 3.25 3.16
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=21430371)	32%; discharging; 1:02 remaining present: true
+Sun Dec 27 15:29:20 MST 2026
+15:29  up 8 days, 15:15, 10 users, load averages: 2.37 2.91 3.04
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=21430371)	31%; discharging; 1:10 remaining present: true

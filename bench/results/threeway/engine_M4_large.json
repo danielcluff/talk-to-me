@@ -1,0 +1,202 @@
+{
+  "tag": "M4",
+  "date": "2026-12-27 14:48:41 MST",
+  "host": "Floaty",
+  "os": "15.7.7",
+  "machine": "Apple M4",
+  "variants": {
+    "blood": {
+      "binary": "/Users/daniel/dev/talk-to-me/zig-out/bin/blood_bench",
+      "load_s_median": 0.62,
+      "load_s_samples": [
+        0.62
+      ],
+      "warmup_s_median": 0.128,
+      "warmup_s_samples": [
+        0.128
+      ],
+      "peak_rss_mb_median": 431.0
+    },
+    "optimized": {
+      "binary": "/Users/daniel/dev/talk-to-me/zig-out/bin/engine_bench",
+      "load_s_median": 0.554,
+      "load_s_samples": [
+        0.554
+      ],
+      "warmup_s_median": 0.125,
+      "warmup_s_samples": [
+        0.125
+      ],
+      "peak_rss_mb_median": 466.0
+    },
+    "original": {
+      "binary": "/Users/daniel/dev/talk-to-me/zig-out/compare/original/engine_bench",
+      "load_s_median": 0.651,
+      "load_s_samples": [
+        0.651
+      ],
+      "warmup_s_median": 0.51,
+      "warmup_s_samples": [
+        0.51
+      ],
+      "peak_rss_mb_median": 447.0
+    }
+  },
+  "runs": {
+    "large.md": {
+      "blood": [
+        {
+          "rep": 1,
+          "wall_s": 12.426516375038773,
+          "raw_log": "bench/results/threeway/raw/M4/blood_large.md_1.log",
+          "load_s": 0.62,
+          "warmup_s": 0.128,
+          "peak_rss_mb": 431.0,
+          "pipeline": "kokoro",
+          "sample_rate": 24000,
+          "channels": 1,
+          "voice": "af_heart",
+          "speed": 1.0,
+          "rows": [
+            {
+              "doc": "large.md",
+              "words": 457,
+              "chars": 2638,
+              "blocks": 6,
+              "chunks": 37,
+              "pipe_us": 11.0,
+              "synth_ms": 11629.0,
+              "first_chunk_ms": 128.0,
+              "audio_s": 172.7,
+              "rtf": 14.84,
+              "prompt_ms": 600.0,
+              "gen_ms": 0.0,
+              "vocoder_ms": 10989.0,
+              "rss_mb": 449.0
+            }
+          ]
+        }
+      ],
+      "optimized": [
+        {
+          "rep": 1,
+          "wall_s": 13.123537792009301,
+          "raw_log": "bench/results/threeway/raw/M4/optimized_large.md_1.log",
+          "load_s": 0.554,
+          "warmup_s": 0.125,
+          "peak_rss_mb": 466.0,
+          "pipeline": "kokoro",
+          "sample_rate": 24000,
+          "channels": 1,
+          "voice": "af_heart",
+          "speed": 1.0,
+          "rows": [
+            {
+              "doc": "large.md",
+              "words": 457,
+              "chars": 2638,
+              "blocks": 6,
+              "chunks": 37,
+              "pipe_us": 64.9,
+              "synth_ms": 12402.1,
+              "first_chunk_ms": 128.0,
+              "audio_s": 172.7,
+              "rtf": 13.93,
+              "prompt_ms": 637.2,
+              "gen_ms": 0.3,
+              "vocoder_ms": 11764.7,
+              "rss_mb": 477.0
+            }
+          ]
+        }
+      ],
+      "original": [
+        {
+          "rep": 1,
+          "wall_s": 71.65866212500259,
+          "raw_log": "bench/results/threeway/raw/M4/original_large.md_1.log",
+          "load_s": 0.651,
+          "warmup_s": 0.51,
+          "peak_rss_mb": 447.0,
+          "pipeline": "kokoro",
+          "sample_rate": 24000,
+          "channels": 1,
+          "voice": "af_heart",
+          "speed": 1.0,
+          "rows": [
+            {
+              "doc": "large.md",
+              "words": 457,
+              "chars": 2638,
+              "blocks": 6,
+              "chunks": 37,
+              "pipe_us": 100.0,
+              "synth_ms": 70444.1,
+              "first_chunk_ms": 656.4,
+              "audio_s": 172.7,
+              "rtf": 2.45,
+              "prompt_ms": 692.0,
+              "gen_ms": 0.3,
+              "vocoder_ms": 69752.4,
+              "rss_mb": 454.0
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "summary": {
+    "docs": {
+      "large.md": {
+        "blood": {
+          "n": 1,
+          "synth_ms_median": 11629.0,
+          "synth_ms_samples": [
+            11629.0
+          ],
+          "first_chunk_ms_median": 128.0,
+          "rtf_median": 14.84,
+          "prompt_ms_median": 600.0,
+          "vocoder_ms_median": 10989.0,
+          "pipe_us_median": 11.0,
+          "audio_s": 172.7,
+          "rss_mb_median": 449.0,
+          "peak_rss_mb_median": 431.0,
+          "run_wall_s_median": 12.426516375038773
+        },
+        "optimized": {
+          "n": 1,
+          "synth_ms_median": 12402.1,
+          "synth_ms_samples": [
+            12402.1
+          ],
+          "first_chunk_ms_median": 128.0,
+          "rtf_median": 13.93,
+          "prompt_ms_median": 637.2,
+          "vocoder_ms_median": 11764.7,
+          "pipe_us_median": 64.9,
+          "audio_s": 172.7,
+          "rss_mb_median": 477.0,
+          "peak_rss_mb_median": 466.0,
+          "run_wall_s_median": 13.123537792009301
+        },
+        "original": {
+          "n": 1,
+          "synth_ms_median": 70444.1,
+          "synth_ms_samples": [
+            70444.1
+          ],
+          "first_chunk_ms_median": 656.4,
+          "rtf_median": 2.45,
+          "prompt_ms_median": 692.0,
+          "vocoder_ms_median": 69752.4,
+          "pipe_us_median": 100.0,
+          "audio_s": 172.7,
+          "rss_mb_median": 454.0,
+          "peak_rss_mb_median": 447.0,
+          "run_wall_s_median": 71.65866212500259
+        }
+      }
+    }
+  }
+}

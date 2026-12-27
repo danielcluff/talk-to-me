@@ -1,0 +1,24 @@
+=== start blood 2026-12-27 15:11:16
+15:11  up 8 days, 14:57, 10 users, load averages: 3.27 3.15 3.59
+Now drawing from 'Battery Power' |  -InternalBattery-0 (id=21430371)	41%; discharging; 2:33 remaining present: true
+Note: No thermal warning level has been recorded | Note: No performance warning level has been recorded | Note: No CPU power status has been recorded
+=== end blood 2026-12-27 15:12:00
+15:12  up 8 days, 14:57, 10 users, load averages: 2.63 2.99 3.50
+Now drawing from 'Battery Power' |  -InternalBattery-0 (id=21430371)	40%; discharging; 2:13 remaining present: true
+Note: No thermal warning level has been recorded | Note: No performance warning level has been recorded | Note: No CPU power status has been recorded
+=== start optimized 2026-12-27 15:13:15
+15:13  up 8 days, 14:59, 10 users, load averages: 2.84 2.94 3.44
+Now drawing from 'Battery Power' |  -InternalBattery-0 (id=21430371)	40%; discharging; 2:14 remaining present: true
+Note: No thermal warning level has been recorded | Note: No performance warning level has been recorded | Note: No CPU power status has been recorded
+=== end optimized 2026-12-27 15:14:00
+15:14  up 8 days, 14:59, 10 users, load averages: 2.15 2.74 3.34
+Now drawing from 'Battery Power' |  -InternalBattery-0 (id=21430371)	39%; discharging; 1:54 remaining present: true
+Note: No thermal warning level has been recorded | Note: No performance warning level has been recorded | Note: No CPU power status has been recorded
+=== start original 2026-12-27 15:15:21
+15:15  up 8 days, 15:01, 10 users, load averages: 2.59 2.68 3.25
+Now drawing from 'Battery Power' |  -InternalBattery-0 (id=21430371)	39%; discharging; 2:04 remaining present: true
+Note: No thermal warning level has been recorded | Note: No performance warning level has been recorded | Note: No CPU power status has been recorded
+=== end original 2026-12-27 15:19:48
+15:19  up 8 days, 15:05, 10 users, load averages: 2.27 2.37 2.96
+Now drawing from 'Battery Power' |  -InternalBattery-0 (id=21430371)	36%; discharging; 1:09 remaining present: true
+Note: No thermal warning level has been recorded | Note: No performance warning level has been recorded | Note: No CPU power status has been recorded

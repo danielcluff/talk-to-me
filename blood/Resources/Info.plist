@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Talk to Me</string>
+    <key>CFBundleDisplayName</key>
+    <string>Talk to Me</string>
+    <key>CFBundleExecutable</key>
+    <string>TalkToMe</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.talktome.app</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.2.0</string>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Talk to Me listens for a few seconds after it asks whether you want the full report, so you can answer yes or no.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Talk to Me recognizes "yes" or "no" on this Mac when it asks whether you want the full report.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Talk to Me reads the Markdown and text files you select in Finder.</string>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>Read Aloud with Talk to Me</string></dict>
+            <key>NSMessage</key>
+            <string>readText</string>
+            <key>NSPortName</key>
+            <string>Talk to Me</string>
+            <key>NSSendTypes</key>
+            <array><string>public.utf8-plain-text</string></array>
+            <key>NSRequiredContext</key>
+            <dict/>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>Read File with Talk to Me</string></dict>
+            <key>NSMessage</key>
+            <string>readFiles</string>
+            <key>NSPortName</key>
+            <string>Talk to Me</string>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>net.daringfireball.markdown</string>
+                <string>public.plain-text</string>
+            </array>
+            <key>NSRequiredContext</key>
+            <dict/>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Markdown or text</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>net.daringfireball.markdown</string>
+                <string>public.plain-text</string>
+            </array>
+        </dict>
+    </array>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>net.daringfireball.markdown</string>
+            <key>UTTypeDescription</key>
+            <string>Markdown</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array><string>md</string><string>markdown</string></array>
+            </dict>
+        </dict>
+    </array>
+</dict>
+</plist>

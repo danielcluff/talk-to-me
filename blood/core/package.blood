@@ -1,0 +1,7 @@
+/// `talk_core`: pure Blood core logic for Talk to Me.
+/// Starts with the text pipeline; later phases add config/models/briefing/queue/server.
+Package {
+    name: "talk_core"
+    caps: []
+    test_caps: []
+}

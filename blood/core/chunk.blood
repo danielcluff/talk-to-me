@@ -1,0 +1,183 @@
+/// Split speakable blocks into synthesis chunks (sentence + clause policy).
+namespace talk_core
+
+pub struct ChunkOptions {
+    clause_len: u64 = 100
+    max_len: u64 = 150
+    first_max: u64 = 60
+    block_pause_ms: u32 = 250
+}
+
+pub struct Chunk {
+    text: str
+    pause_after_ms: u32 = 0
+}
+
+priv fn chunk_is_space(ch: u8) -> bool {
+    ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+}
+
+priv fn chunk_min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+priv fn is_abbreviation(text: str, dot: u64) -> bool {
+    let start: u64 = dot
+    while start > 0u64 && !chunk_is_space(text.byte(start - 1u64)) && text.byte(start - 1u64) != 40u8 {
+        start -= 1u64
+    }
+    let word = text[start..dot]
+    if word.len() == 1u64 && std.text.is_ascii_upper(word.byte(0u64)) { return true }
+    let abbreviations: [str; 20] = [
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e",
+        "approx", "no", "fig", "inc", "ltd", "co", "cf", "al"
+    ]
+    if word.len() == 0u64 { return false }
+    for i in 0..abbreviations.len() {
+        if std.text.eq_ignore_ascii_case(word, abbreviations[i]) { return true }
+    }
+    false
+}
+
+/// Index one past the next sentence end at/after `from`.
+priv fn next_sentence_end(text: str, from: u64) -> u64 {
+    let n = text.len()
+    let i: u64 = from
+    while i < n {
+        let ch = text.byte(i)
+        let is_ellipsis = ch == 226u8 && i + 2u64 < n && text.byte(i + 1u64) == 128u8 && text.byte(i + 2u64) == 166u8
+        if ch != 46u8 && ch != 33u8 && ch != 63u8 && !is_ellipsis {
+            i += 1u64
+            continue
+        }
+        let end0: u64 = if is_ellipsis { i + 3u64 } else { i + 1u64 }
+        let end1: u64 = {
+            let e = end0
+            while e < n && (text.byte(e) == 46u8 || text.byte(e) == 33u8 || text.byte(e) == 63u8) { e += 1u64 }
+            e
+        }
+        let end: u64 = {
+            let e = end1
+            while e < n && (text.byte(e) == 34u8 || text.byte(e) == 39u8 || text.byte(e) == 41u8 || text.byte(e) == 93u8) { e += 1u64 }
+            e
+        }
+        if end < n && !chunk_is_space(text.byte(end)) {
+            i = end
+            continue
+        }
+        if ch == 46u8 && end == i + 1u64 && is_abbreviation(text, i) {
+            i += 1u64
+            continue
+        }
+        return end
+    }
+    n
+}
+
+/// Last clause boundary in text[lo..hi] (one past the delimiter+space), if any.
+priv fn clause_break(text: str, lo: u64, hi: u64) -> Option<u64> {
+    let n = text.len()
+    let i: u64 = chunk_min(hi, n)
+    while i > lo {
+        let ch = text.byte(i - 1u64)
+        if (ch == 44u8 || ch == 59u8 || ch == 58u8) && i < n && chunk_is_space(text.byte(i)) {
+            return .Some(i)
+        }
+        if i >= 3u64 && text.byte(i - 3u64) == 226u8 && text.byte(i - 2u64) == 128u8 &&
+            (ch == 148u8 || ch == 147u8) && i < n && chunk_is_space(text.byte(i)) {
+            return .Some(i)
+        }
+        i -= 1u64
+    }
+    .None
+}
+
+priv fn first_clause_break(text: str, lo: u64, hi: u64) -> Option<u64> {
+    let lim = chunk_min(hi, text.len())
+    let i: u64 = lo
+    while i < lim {
+        if clause_break(text, i, i + 1u64) is .Some(b) { return .Some(b) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn last_space(text: str, lo: u64, hi: u64) -> Option<u64> {
+    let n = text.len()
+    let i: u64 = chunk_min(hi, n)
+    while i > lo {
+        if chunk_is_space(text.byte(i - 1u64)) { return .Some(i) }
+        i -= 1u64
+    }
+    .None
+}
+
+priv fn chunk_push(mut out: Vec<Chunk>, text: str) {
+    let t = text.trim()
+    if t.len() > 0u64 {
+        out.push(Chunk { text: t.clone(), pause_after_ms: 0u32 })
+    }
+}
+
+priv fn split_cut(rest: str, opts: ChunkOptions, min_piece: u64) -> Option<u64> {
+    match clause_break(rest, min_piece, opts.clause_len) {
+        .Some(c) => return .Some(c)
+        .None => {}
+    }
+    match first_clause_break(rest, opts.clause_len, opts.max_len) {
+        .Some(c) => return .Some(c)
+        .None => {}
+    }
+    if rest.len() > opts.max_len {
+        return match last_space(rest, opts.max_len / 3u64, opts.max_len) {
+            .Some(c) => .Some(c),
+            .None => .Some(opts.max_len)
+        }
+    }
+    .None
+}
+
+priv fn push_sentence(mut out: Vec<Chunk>, sentence: str, opts: ChunkOptions) {
+    let rest = sentence.trim()
+    if out.len() == 0u64 && opts.first_max > 0u64 && rest.len() > opts.first_max {
+        match clause_break(rest, 12u64, opts.first_max + 30u64) {
+            .Some(cut) => {
+                chunk_push(mut out, rest[0..cut])
+                rest = rest[cut..rest.len()].trim()
+            }
+            .None => {}
+        }
+    }
+    let min_piece: u64 = 20u64
+    let keep_going = true
+    while rest.len() > opts.clause_len && keep_going {
+        match split_cut(rest, opts, min_piece) {
+            .Some(cut) => {
+                if rest.len() - cut < min_piece / 2u64 {
+                    keep_going = false
+                } else {
+                    chunk_push(mut out, rest[0..cut])
+                    rest = rest[cut..rest.len()].trim()
+                }
+            }
+            .None => { keep_going = false }
+        }
+    }
+    chunk_push(mut out, rest)
+}
+
+/// Chunk the blocks of one job. Each chunk owns its text.
+pub fn chunk_blocks(blocks: [str], opts: ChunkOptions) -> Vec<Chunk> {
+    let out: Vec<Chunk> = Vec.new<Chunk>()
+    for b in 0..blocks.len() {
+        let block = blocks[b]
+        let pos: u64 = 0u64
+        while pos < block.len() {
+            let end = next_sentence_end(block, pos)
+            push_sentence(mut out, block[pos..end], opts)
+            pos = end
+        }
+        if out.len() > 0u64 {
+            out[out.len() - 1u64].pause_after_ms = opts.block_pause_ms
+        }
+    }
+    out
+}

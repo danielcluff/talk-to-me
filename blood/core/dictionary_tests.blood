@@ -1,0 +1,27 @@
+namespace talk_core
+
+test "dictionary whole words only, case-insensitive" {
+    let d: [Entry; 1] = [Entry { from: "kubectl", to: "cube control" }]
+    let got = dictionary_apply("Run kubectl or Kubectl, not kubectld.", d)?
+    assert got == "Run cube control or cube control, not kubectld."
+}
+
+test "dictionary case-sensitive entries" {
+    let d: [Entry; 1] = [Entry { from: "SQL", to: "sequel", case_sensitive: true }]
+    assert dictionary_apply("SQL and sql", d)? == "sequel and sql"
+}
+
+test "dictionary symbols and longest match" {
+    let d: [Entry; 2] = [
+        Entry { from: "C", to: "see" },
+        Entry { from: "C++", to: "C plus plus" }
+    ]
+    assert dictionary_apply("I wrote C++ and C.", d)? == "I wrote C plus plus and see."
+}
+
+test "dictionary no entries or no match returns input" {
+    let none: [Entry; 0] = []
+    assert dictionary_apply("unchanged", none)? == "unchanged"
+    let d: [Entry; 1] = [Entry { from: "zz", to: "x" }]
+    assert dictionary_apply("unchanged", d)? == "unchanged"
+}

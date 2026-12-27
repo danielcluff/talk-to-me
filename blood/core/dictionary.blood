@@ -1,0 +1,60 @@
+/// Pronunciation dictionary: whole-word replacements applied before chunking.
+namespace talk_core
+
+pub struct Entry {
+    from: str
+    to: str
+    case_sensitive: bool = false
+}
+
+priv fn is_word_char(ch: u8) -> bool {
+    std.text.is_ascii_alnum(ch) || ch == 95u8 || ch >= 128u8
+}
+
+priv fn dictionary_matches_at(text: str, i: u64, e: Entry) -> bool {
+    if e.from.len() == 0u64 || i + e.from.len() > text.len() { return false }
+    let piece: str = text[i..(i + e.from.len())]
+    let same = if e.case_sensitive { piece == e.from } else { std.text.eq_ignore_ascii_case(piece, e.from) }
+    if !same { return false }
+    if is_word_char(e.from.byte(0)) && i > 0u64 && is_word_char(text.byte(i - 1u64)) { return false }
+    let end = i + e.from.len()
+    if is_word_char(e.from.byte(e.from.len() - 1u64)) && end < text.len() && is_word_char(text.byte(end)) { return false }
+    true
+}
+
+/// Replace dictionary entries in `text`. Matches are whole-word boundaries;
+/// longest entry wins at a position.
+pub fn dictionary_apply(text: str, entries: [Entry]) -> str fails { std.Malformed } {
+    if entries.len() == 0u64 { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let changed = false
+    let i: u64 = 0u64
+    let copied: u64 = 0u64
+    while i < text.len() {
+        let best: Option<u64> = .None
+        for idx in 0..entries.len() {
+            let e = entries[idx]
+            if dictionary_matches_at(text, i, e) {
+                let better = match best {
+                    .None => true,
+                    .Some(bi) => e.from.len() > entries[bi].from.len()
+                }
+                if better { best = .Some(idx) }
+            }
+        }
+        match best {
+            .Some(idx) => {
+                let e = entries[idx]
+                out.push_str_range(text, copied, i - copied)
+                out.push_str(e.to)
+                i += e.from.len()
+                copied = i
+                changed = true
+            }
+            .None => { i += 1u64 }
+        }
+    }
+    if !changed { return text.clone() }
+    out.push_str_range(text, copied, text.len() - copied)
+    out.to_str()?
+}

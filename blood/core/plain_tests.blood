@@ -1,0 +1,21 @@
+namespace talk_core
+
+test "plain text splits on blank lines and punctuates" {
+    let got = plain_to_blocks("one line\nwraps here\n\nsecond   para")?
+    assert got.len() == 2u64
+    assert got[0] == "one line wraps here."
+    assert got[1] == "second para."
+}
+
+test "speakable drops emoji and box drawing, arrows read as to" {
+    let b = std.bytes.Bytes.new()
+    append_speakable(mut b, "✅ Tests pass 🎉 and A → B")
+    assert b.to_str()? == " Tests pass  and A  to  B"
+}
+
+test "url domains" {
+    assert url_domain("https://www.github.com/x/y") == "github.com"
+    assert url_domain("https://example.com/a/b") == "example.com"
+    assert url_domain("mailto:hi@example.com") == "example.com"
+    assert url_domain("http://localhost:8080/x") == "localhost"
+}

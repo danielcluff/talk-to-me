@@ -1,0 +1,21 @@
+namespace talk_core
+
+test "title turns are recognised" {
+    assert is_title_turn("{\"title\":\"Review project\",\"description\":\"Thorough review\"}")
+    assert is_title_turn(" {\"title\":\"Mood board\"}\n")
+    assert !is_title_turn("The mood board is ready.")
+    assert !is_title_turn("{\"title\":\"x\",\"items\":[1]}")
+    assert !is_title_turn("{not json")
+    assert is_title_turn("{\"description\":\"character turnaround, back hair\"}")
+    assert !is_title_turn("{}")
+    assert !is_title_turn("{\"risk_level\":\"low\",\"description\":\"x\"}")
+}
+
+test "subagent and guardian threads are not the user's" {
+    assert is_user_thread("{\"type\":\"session_meta\",\"payload\":{\"id\":\"1\",\"thread_source\":\"user\",\"source\":\"vscode\"}}")
+    assert !is_user_thread("{\"type\":\"session_meta\",\"payload\":{\"id\":\"2\",\"thread_source\":\"subagent\",\"source\":{\"subagent\":{\"thread_spawn\":{}}}}}")
+    assert !is_user_thread("{\"type\":\"session_meta\",\"payload\":{\"id\":\"3\",\"thread_source\":\"guardian_review\"}}")
+    assert !is_user_thread("{\"payload\":{\"source\":{\"subagent\":\"review\"}}}")
+    assert is_user_thread("{\"payload\":{\"source\":\"cli\"}}")
+    assert is_user_thread("not json")
+}

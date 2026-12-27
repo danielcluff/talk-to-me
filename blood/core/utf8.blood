@@ -1,0 +1,13 @@
+/// UTF-8 helpers shared by the Blood core.
+namespace talk_core
+
+/// The longest prefix of `s` that is at most `max` bytes and ends on a
+/// character boundary.
+pub fn utf8_prefix(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let n: u64 = max
+    while n > 0u64 && (s.byte(n) & 192u8) == 128u8 {
+        n -= 1u64
+    }
+    s[0..n].clone()
+}

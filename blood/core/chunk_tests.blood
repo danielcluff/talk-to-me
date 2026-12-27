@@ -1,0 +1,49 @@
+namespace talk_core
+
+test "chunks split sentences, keep abbreviations, decimals, filenames" {
+    let got = chunk_blocks(["Dr. Smith edited main.zig at 3.5 MHz. It works! Does it? Yes."], ChunkOptions { first_max: 0u64 })
+    assert got.len() == 4u64
+    assert got[0].text == "Dr. Smith edited main.zig at 3.5 MHz."
+    assert got[1].text == "It works!"
+    assert got[2].text == "Does it?"
+    assert got[3].text == "Yes."
+}
+
+test "initials and e.g. do not end sentences" {
+    let got = chunk_blocks(["J. R. R. Tolkien wrote it, e.g. the Hobbit. Next."], ChunkOptions { first_max: 0u64 })
+    assert got.len() == 2u64
+    assert got[0].text == "J. R. R. Tolkien wrote it, e.g. the Hobbit."
+    assert got[1].text == "Next."
+}
+
+test "first chunk splits at first clause" {
+    let got = chunk_blocks(["I updated the parser, so headings and lists are read naturally now. Done."], ChunkOptions {})
+    assert got.len() == 3u64
+    assert got[0].text == "I updated the parser,"
+    assert got[1].text == "so headings and lists are read naturally now."
+    assert got[2].text == "Done."
+}
+
+test "long sentences split at clauses then spaces" {
+    let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega"
+    let got = chunk_blocks([long], ChunkOptions { clause_len: 40u64, max_len: 50u64, first_max: 0u64 })
+    assert got.len() >= 3u64
+    for i in 0..got.len() { assert got[i].text.len() <= 50u64 }
+}
+
+test "long clause sentence stays under max" {
+    let s1 = "When several agents finish at the same time, their replies wait in a single queue, so you always hear one voice at a time, and you can pause or stop any of them."
+    let got = chunk_blocks([s1, "A short sentence, with a comma."], ChunkOptions { first_max: 0u64 })
+    assert got.len() >= 3u64
+    for i in 0..got.len() { assert got[i].text.len() <= 150u64 }
+    assert got[got.len() - 1u64].text == "A short sentence, with a comma."
+    assert got[0].text.byte(got[0].text.len() - 1u64) == 44u8
+}
+
+test "block ends carry a pause" {
+    let got = chunk_blocks(["One. Two.", "Three."], ChunkOptions {})
+    assert got.len() == 3u64
+    assert got[0].pause_after_ms == 0u32
+    assert got[1].pause_after_ms == 250u32
+    assert got[2].pause_after_ms == 250u32
+}

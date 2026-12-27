@@ -1,0 +1,112 @@
+/// Plain-text block building, speakable symbol filtering and URL domains.
+namespace talk_core
+
+pub fn append_speakable(mut out: std.bytes.Bytes, text: str) {
+    for cp in text.chars() {
+        if is_silent_symbol(cp) { continue }
+        if cp == 0x2192u32 {
+            out.push_str(" to ")
+            continue
+        }
+        out.push_scalar(cp)
+    }
+}
+
+priv fn is_silent_symbol(cp: std.text.Char) -> bool {
+    (cp >= 0x1F000u32 && cp <= 0x1FAFFu32) ||
+        (cp >= 0x2600u32 && cp <= 0x27BFu32) ||
+        (cp >= 0x2500u32 && cp <= 0x259Fu32) ||
+        (cp >= 0x2B00u32 && cp <= 0x2BFFu32) ||
+        cp == 0xFE0Fu32 || cp == 0xFE0Eu32 || cp == 0x200Du32
+}
+
+/// Domain of a URL for speaking ("https://www.github.com/x" -> "github.com").
+pub fn url_domain(url: str) -> str {
+    let rest = url
+    let scheme_at: Option<u64> = try { .Some(std.text.find(rest, "://")?) } catch { std.NotFound { .. } => .None }
+    match scheme_at {
+        .Some(i) => rest = rest[i + 3u64..rest.len()],
+        .None => {}
+    }
+    if rest.starts_with("mailto:") { rest = rest[7u64..rest.len()] }
+    match std.text.find_byte_from(rest, 0u64, |b| b == 64u8) {
+        .Some(i) => rest = rest[i + 1u64..rest.len()],
+        .None => {}
+    }
+    if rest.starts_with("www.") { rest = rest[4u64..rest.len()] }
+    let end: u64 = 0u64
+    while end < rest.len() {
+        let b = rest.byte(end)
+        if b == 47u8 || b == 63u8 || b == 35u8 || b == 58u8 { break }
+        end += 1u64
+    }
+    rest[0..end].clone()
+}
+
+priv fn ends_with_terminal(text: str) -> bool {
+    let i: u64 = text.len()
+    let n: u64 = i
+    while n > 0u64 {
+        n -= 1u64
+        let ch = text.byte(n)
+        if ch == 41u8 || ch == 34u8 || ch == 39u8 || ch == 93u8 || ch == 42u8 || ch == 95u8 { continue }
+        return ch == 46u8 || ch == 33u8 || ch == 63u8 || ch == 58u8 || ch == 59u8
+    }
+    false
+}
+
+/// Plain text: blank lines separate blocks; whitespace inside a block collapses.
+pub fn plain_to_blocks(text: str) -> Vec<str> fails { std.Malformed } {
+    let blocks: Vec<str> = Vec.new<str>()
+    let cur = std.bytes.Bytes.new()
+    let at: u64 = 0u64
+    while at <= text.len() {
+        let nl = match std.text.find_byte_from(text, at, |b| b == 10u8) {
+            .Some(i) => i,
+            .None => text.len()
+        }
+        let line_end = if nl > at && text.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
+        let line = text[at..line_end]
+        if line.trim().len() == 0u64 {
+            plain_flush(mut cur, mut blocks)?
+        } else {
+            append_speakable(mut cur, line)
+            cur.push_byte(32u8)
+        }
+        if nl >= text.len() { break }
+        at = nl + 1u64
+    }
+    plain_flush(mut cur, mut blocks)?
+    blocks
+}
+
+priv fn plain_flush(mut cur: std.bytes.Bytes, mut blocks: Vec<str>) fails { std.Malformed } {
+    let trimmed = cur.to_str() ?? ""
+    if trimmed.trim().len() == 0u64 {
+        cur.clear()
+        return
+    }
+    let out = std.bytes.Bytes.with_capacity(trimmed.len() + 2u64)
+    let prev_space = false
+    let t = trimmed.trim()
+    for i in 0..t.len() {
+        let ch = t.byte(i)
+        let space = ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+        if space {
+            if !prev_space { out.push_byte(32u8) }
+        } else {
+            out.push_byte(ch)
+        }
+        prev_space = space
+    }
+    let s = out.into_str()?
+    let final = if ends_with_terminal(s) {
+        s
+    } else {
+        let x = s.clone()
+        x.push(".")
+        x
+    }
+    blocks.push(final)
+    cur.clear()
+}

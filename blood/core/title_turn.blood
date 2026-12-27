@@ -1,0 +1,47 @@
+/// Recognition of Codex non-reply turns and subagent/guardian threads.
+namespace talk_core
+
+/// True when a Codex notification is just a thread-title/metadata JSON turn.
+pub fn is_title_turn(msg: str) -> bool {
+    let trimmed = msg.trim()
+    if trimmed.len() < 2u64 || trimmed.byte(0u64) != 123u8 { return false }
+    let parsed: Option<std.json.Value> = try { .Some(std.json.decode<std.json.Value>(trimmed)?) } catch { std.json.Bad { .. } => .None }
+    match parsed {
+        .Some(std.json.Value.Object { keys, .. }) => {
+            if keys.len() == 0u64 { return false }
+            for i in 0..keys.len() {
+                let k = keys[i]
+                if k != "title" && k != "description" && k != "summary" { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+/// True for a real person's Codex thread; false for subagents and guardian reviews.
+pub fn is_user_thread(first_line: str) -> bool {
+    let parsed: Option<std.json.Value> = try { .Some(std.json.decode<std.json.Value>(first_line)?) } catch { std.json.Bad { .. } => return true }
+    let root = match parsed {
+        .Some(v) => v,
+        .None => return true
+    }
+    if !(root is std.json.Value.Object) { return true }
+    let body = try { root.get("payload")? } catch { std.NotFound { .. } => root.clone() }
+    if !(body is std.json.Value.Object) { return true }
+    let ts: Option<std.json.Value> = try { .Some(body.get("thread_source")?) } catch { std.NotFound { .. } => .None }
+    match ts {
+        .Some(std.json.Value.Str { value }) => return value == "user",
+        _ => {}
+    }
+    let src: Option<std.json.Value> = try { .Some(body.get("source")?) } catch { std.NotFound { .. } => .None }
+    if src is .Some(sv) {
+        if sv is std.json.Value.Object {
+            let sub: Option<std.json.Value> = try { .Some(sv.get("subagent")?) } catch { std.NotFound { .. } => .None }
+            if sub is .Some(_) { return false }
+        }
+    }
+    let parent: Option<std.json.Value> = try { .Some(body.get("parent_thread_id")?) } catch { std.NotFound { .. } => .None }
+    if parent is .Some(_) { return false }
+    true
+}

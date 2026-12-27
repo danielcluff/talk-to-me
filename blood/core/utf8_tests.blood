@@ -1,0 +1,11 @@
+namespace talk_core
+
+test "utf8_prefix never splits a character" {
+    assert utf8_prefix("abc", 10u64) == "abc"
+    assert utf8_prefix("abc", 2u64) == "ab"
+    assert utf8_prefix("it’s", 3u64) == "it"
+    assert utf8_prefix("it’s", 4u64) == "it"
+    assert utf8_prefix("it’s", 5u64) == "it’"
+    assert utf8_prefix("a😀", 4u64) == "a"
+    assert utf8_prefix("— — —", 7u64) == "— —"
+}

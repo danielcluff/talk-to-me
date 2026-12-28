@@ -1,45 +1,54 @@
 #!/bin/sh
-# Build the native Blood app and assemble zig-out/TalkToMe.app.
+# Build the native Blood app and CLI, and assemble zig-out/TalkToMe.app.
 # Set BLOOD_APP_OUT to build the bundle elsewhere (for comparison builds).
-#
-#   zig build --release lib   # once on the build machine (builds libtalk + engine)
-#   BLOOD=/path/to/blood blood/build.sh
-#
-# Pass BUILD_ENGINE=1 to run `zig build --release lib` from this script.
+# Set BUILD_ENGINE=1 to (re)build the native C/C++ engine archive first.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT/blood"
-if [ "${BUILD_ENGINE:-0}" = "1" ] || [ ! -f "$ROOT/zig-out/lib/libtalk.a" ] || [ ! -f "$ROOT/zig-out/lib/libtalk_engine_all.a" ]; then
-    (cd "$ROOT" && zig build --release lib)
+ENGINE_DIR="$ROOT/.build/engine"
+ENGINE_LIB="$ENGINE_DIR/libtalk_engine_all.a"
+
+if [ "${BUILD_ENGINE:-0}" = "1" ] || [ ! -f "$ENGINE_LIB" ]; then
+    cmake -S "$ROOT/engine" -B "$ENGINE_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$ENGINE_DIR" --target talk_engine_all
 fi
-mkdir -p vendor
-cp "$ROOT/include/talk.h" vendor/
-cp "$ROOT/zig-out/lib/libtalk.a" vendor/
-cp "$ROOT/zig-out/lib/libtalk_engine_all.a" vendor/
-if [ ! -f "$ROOT/zig-out/bin/default.metallib" ]; then
-    cp "$ROOT/.build/engine/bin/default.metallib" "$ROOT/.build/engine/bin/ggml-tensor.metallib" "$ROOT/zig-out/bin/"
-fi
+
+mkdir -p "$ROOT/blood/vendor" "$ROOT/zig-out/bin" "$ROOT/zig-out/share/talk-to-me"
+cp "$ENGINE_LIB" "$ROOT/blood/vendor/libtalk_engine_all.a"
+for m in default.metallib ggml-tensor.metallib; do
+    if [ -f "$ENGINE_DIR/bin/$m" ]; then
+        cp "$ENGINE_DIR/bin/$m" "$ROOT/zig-out/bin/$m"
+    fi
+done
+
+# Integration files next to the standalone CLI (and bundled in the app).
+rm -rf "$ROOT/zig-out/share/talk-to-me/integrations"
+cp -R "$ROOT/integrations" "$ROOT/zig-out/share/talk-to-me/integrations"
+
+# VS Code / Cursor extension package (no runtime or npm dependencies).
+rm -f "$ROOT/zig-out/talk-to-me.vsix"
+( cd "$ROOT/integrations/vscode" && /usr/bin/zip -q -X "$ROOT/zig-out/talk-to-me.vsix" \
+    "[Content_Types].xml" extension.vsixmanifest extension/package.json extension/extension.js )
+
 BLOOD="${BLOOD:-blood}"
+cd "$ROOT/blood"
+"$BLOOD" build talktome_cli.main --release -o "$ROOT/zig-out/bin/talktome"
+echo "built zig-out/bin/talktome"
 "$BLOOD" build . --release -o "$ROOT/zig-out/bin/talktome-blood"
 echo "built zig-out/bin/talktome-blood"
 
-# Bundle the Blood binary with the shaders, CLI, integrations and Info.plist.
+# Bundle the Blood binary with the shaders, CLI, integrations, VSIX and Info.plist.
 APP="${BLOOD_APP_OUT:-$ROOT/zig-out/TalkToMe.app}"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/zig-out/bin/talktome-blood" "$APP/Contents/MacOS/TalkToMe"
 cp "$ROOT/blood/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/zig-out/bin/default.metallib" "$ROOT/zig-out/bin/ggml-tensor.metallib" "$APP/Contents/Resources/"
-if [ -f "$ROOT/zig-out/bin/talktome" ]; then
-    cp "$ROOT/zig-out/bin/talktome" "$APP/Contents/Resources/talktome"
-fi
-if [ -d "$ROOT/integrations" ]; then
-    cp -R "$ROOT/integrations" "$APP/Contents/Resources/integrations"
-fi
-if [ -f "$ROOT/zig-out/talk-to-me.vsix" ]; then
-    cp "$ROOT/zig-out/talk-to-me.vsix" "$APP/Contents/Resources/talk-to-me.vsix"
-fi
-if [ -f "$ROOT/macos/Resources/AppIcon.icns" ]; then
+cp "$ROOT/zig-out/bin/talktome" "$APP/Contents/Resources/talktome"
+cp -R "$ROOT/integrations" "$APP/Contents/Resources/integrations"
+cp "$ROOT/zig-out/talk-to-me.vsix" "$APP/Contents/Resources/talk-to-me.vsix"
+if [ -f "$ROOT/blood/Resources/AppIcon.icns" ]; then
+    cp "$ROOT/blood/Resources/AppIcon.icns" "$APP/Contents/Resources/"
+elif [ -f "$ROOT/macos/Resources/AppIcon.icns" ]; then
     cp "$ROOT/macos/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 fi
 

@@ -7,6 +7,11 @@ one shared queue.
 
 Status: planning. Nothing is built yet.
 
+> **Implementation note (2026):** The shipping app, CLI, HTTP API, hooks and
+> integrations are now native Blood under `blood/`. Only the C/C++ model engine
+> and thin macOS/OS adapters remain native. See `blood/README.md` and
+> `blood/CORE_PLAN.md`; this document is kept as the original design history.
+
 ---
 
 ## 1. What we learned from the references
@@ -175,7 +180,7 @@ covers herdr and a native hook both firing for the same reply.
 |---|---|---|
 | GET | `/v1/health` | version, model loaded, queue depth |
 | POST | `/v1/speak` | enqueue a Job → `202 {job_id}` |
-| POST | `/v1/speak/file` | `{path, policy?}`: only `.md` `.markdown` `.txt`, size cap (default 2 MB) |
+| POST | `/v1/speak/file` | `{path, policy?}` for local UTF-8 Markdown, text or environment files up to 2 MB. Environment files skip History and text previews. Requires the app or CLI token. |
 | GET | `/v1/jobs` · `/v1/jobs/{id}` | queue and history |
 | DELETE | `/v1/jobs/{id}` | remove a pending job |
 | GET | `/v1/player` | state: idle / playing / paused, current job, chunk i/n |
@@ -309,7 +314,8 @@ marketplace in this repo).
 - `source.label` is the basename of `cwd`, `source.session` is `session_id`,
   and the policy is `replace`.
 - `SubagentStop` is ignored.
-- The plugin also declares the MCP server (`http://127.0.0.1:9932/mcp`).
+- The desktop transcript menu and the local `/read-file` command pass the
+  chosen path to `talktome --file` through the Claude Code mods API.
 
 **Codex CLI** uses `notify = ["talktome", "hook", "codex"]` in `~/.codex/config.toml`.
 - Codex passes a JSON argument (`type: "agent-turn-complete"`,
@@ -334,9 +340,9 @@ marketplace in this repo).
 - ChatGPT web: the extension's "auto-read replies" mode. A MutationObserver
   waits for the reply to finish (the stop button goes away), then reads the
   last reply with the existing `lastReplyClip` selectors.
-- ChatGPT desktop app: there is no plugin API, so it's covered by the Read
-  Selection hotkey and Services. An Accessibility watcher is possible later but
-  fragile.
+- ChatGPT Desktop uses a custom file handler for **Open in → Talk to Me**.
+  The `chatgpt` installer manages its own table in the user Codex config.
+  File reading is independent of the Codex notify hook.
 
 **Browser extension** (`integrations/chrome/`, a fork of kokoro-reader)
 - Replace the offscreen `/tts` fetch with `POST /v1/speak` carrying `chunks`.

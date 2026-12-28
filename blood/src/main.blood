@@ -2,7 +2,8 @@
 ///
 /// Every visible element is drawn by Blood's `ui` toolkit: the sidebar,
 /// cards, switches, buttons, text fields, progress bar and scrolling pages.
-/// `bridge.c` only exposes the existing `libtalk` C ABI to Blood.
+/// The host core, API, CLI and integrations are Blood; the tiny C bridge only
+/// exposes the engine and macOS platform adapters to Blood FFI.
 namespace talktome
 
 const API_CAP: u64 = 524288u64
@@ -2800,8 +2801,8 @@ fn page_about(s: State, mut v: ui.View<Msg>) {
     v.text("subtitle", "A fresh native Blood implementation of Talk to Me · 0.2.0", muted_st)
     card(.Dark, mut v, "about", |mut v| {
         v.text("what", "Local text-to-speech for your apps and agents. Speech runs on this Mac with llama.cpp and Metal; text stays on this Mac.", body_st)
-        v.text("native", "This window is drawn entirely by Blood's native UI toolkit (layout, text, switches, fields, buttons and scrolling), not SwiftUI or AppKit views. The same libtalk core and local HTTP API serve the CLI, hooks and browser extension while this app is open.", body_st)
-        v.text("credits", "Models: Kokoro-82M (Apache 2.0), tiny-voca. Text pipeline: md4c (MIT).", muted_st)
+        v.text("native", "This window is drawn entirely by Blood's native UI toolkit (layout, text, switches, fields, buttons and scrolling), not SwiftUI or AppKit views. The same Blood core and local HTTP API serve the CLI, hooks and browser extension while this app is open.", body_st)
+        v.text("credits", "Models: Kokoro-82M (Apache 2.0), tiny-voca. Text pipeline: Blood Markdown.", muted_st)
         if s.start_error.len() > 0u64 {
             let err_st = v.style(ui.Style { color: .Some(ui.Color.srgb(255u8, 110u8, 110u8, 1.0)) })
             v.text("err", s.start_error, err_st)

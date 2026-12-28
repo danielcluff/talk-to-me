@@ -46,39 +46,26 @@ engine and minimal OS adapters native.
   small line budget; currently `blood/src/main.blood` is ~3,400 lines and should be
   factored before absorbing the core.
 
-## Phases
+## Status (complete)
 
-1. **Pure core modules** (started): text UTF-8 prefix, dictionary, title-turn
-   filter, chunker, plain-text block builder, speakable-symbol filtering, URL
-   domains. Pure Blood, capability-free, unit tested in `blood/core/`.
-2. **Storage + model logic:** settings/source/briefing models + JSON round-trip,
-   path/token rules, model catalog and download state machine, SHA-256/partial
-   cleanup; no sockets, host I/O behind injected adapters.
-3. **Blood runtime core:** job queue/policies/dedupe/holds, TTS worker via engine
-   C ABI, audio playback adapter, model load/unload/idle, history, briefings,
-   local LLM/ASR orchestration, event ring/JSON.
-4. **Blood HTTP API + app cutover:** `std.sys.Net` or Blood HTTP package in root
-   layer; port routes/auth/pairing/SSE; app uses Blood core in-process; remove
-   `talk_*`/`libtalk`; compare API and audio outputs against Zig oracle.
-5. **Blood CLI + integrations:** port `talktome` commands/hooks/installers with
-   fixture tests, bundle as `Contents/Resources/talktome`; remove Zig sources and
-   build targets (preserve Swift legacy in history/tag if needed).
-6. **Verification + benchmarking:** rerun API e2e, live macOS tests, bit-identical
-   TTS output, and three-way benchmarks; update README/graphs.
+All six phases are implemented in Blood:
 
-## Immediate status
+1. Pure core (`blood/core`) — text, Markdown (Blood `pkg/md`), chunking,
+   dictionary, settings/paths/token, model catalog/download rules, runtime
+   queue/player/history/briefings, SHA-256/HMAC, JSON views.
+2. Host layer (`blood/src`) — config/token/history persistence, engine worker,
+   curl model downloads with SHA-256/resume/cancel, local ASR answers, briefing
+   worker (Codex/Claude/OpenCode/Ollama/local), extension pairing, loopback
+   HTTP/SSE API, `talktome` CLI/hooks/installers, Blood app integration.
+3. App cutover — `main.blood` calls the in-process Blood host and polls its
+   runtime events; `platform_mac.m` hands recorded PCM to Blood ASR; `bridge.c`
+   only owns the UI wake pipe and hard exit. `libtalk` is no longer linked.
+4. Verification — `blood test .` (53 tests), `tests/api_e2e.py` (74 checks),
+   `tests/file_menus.mjs` (4 integration checks), live macOS app/CLI checks
+   and app shell benchmarks.
 
-- `blood/core` package (`caps: []`, dependency on Blood `pkg/md`) now has pure
-  Blood text pipeline (`utf8`, `dictionary`, `title_turn`, `chunk`, `plain`,
-  `markdown` via `md.parse_events`), settings/config path + JSON rules and
-  briefing prompt/clean helpers, SHA-256/HMAC helpers and embedded model catalog
-  with install/download URL logic.
-- Added pure core runtime state (`runtime`, `queue`, `history`, `answers`):
-  settings patch validation/clamps, events ring, job queue with
-  queue/interrupt/replace/drop-if-busy policies, dedupe, per-source mute/
-  announce/voice, end notice, playback pull with gaps/pauses, engine work
-  selection/audio storage, transport commands, history.json format and
-  round-trip, briefing hold/report/answer flow, answer matching and resampling.
-  47 unit tests passing with no `.Net`/`libtalk`/`md4c` dependency in core.
-- Next: wire the root app package to the Blood core runtime with thin native
-  engine/audio/FS workers, then port the HTTP API and `talktome` CLI.
+The only native code left in the shipping app is `engine/` (llama.cpp, Metal
+shaders, TTS/LLM/ASR/audio C/C++ shim), `blood/bridge/engine_shim.c`,
+`blood/bridge/platform_mac.m`, and the tiny wake/exit helper in
+`blood/bridge/bridge.c`. Legacy Zig/Swift app sources remain in the tree for
+reference but are no longer built or linked.

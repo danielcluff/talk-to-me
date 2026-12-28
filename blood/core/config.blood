@@ -130,7 +130,7 @@ priv fn paths_home(home: str) -> Paths {
     }
 }
 
-/// Paths for a given HOME (the app and libtalk have no environ map).
+/// Paths for a given HOME (used by the app and CLI).
 pub fn paths_from_home(home: str) -> Paths {
     paths_home(home)
 }

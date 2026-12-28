@@ -1,9 +1,8 @@
 /// Talk to Me, implemented as a native Blood app.
 ///
-/// All UI is drawn with Blood's `ui` toolkit (`ui.kit` controls, layout, text,
-/// canvas, dialogs). The C bridge only adapts the existing `libtalk` core and
-/// engine to Blood FFI; app state, API calls, JSON, layout and interaction are
-/// Blood.
+/// All UI, the queue/runtime, HTTP API, CLI, config, models and integrations
+/// are Blood. The thin C bridge only adapts the native model engine and macOS
+/// platform services to Blood FFI.
 Package {
     name: "talk_to_me_blood"
     entry: "talktome.main"

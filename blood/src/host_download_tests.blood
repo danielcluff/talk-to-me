@@ -1,0 +1,32 @@
+namespace talk_host
+
+test "sha256_file streams a file digest" {
+    provide { std.sys.Host, std.sys.Threads.Live, HostBridge, EngineShim } {
+        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = "${base}/talktm-sha-${std.sys.Process.pid()}"
+        let _ = remove_tree_quiet(tmp)
+        assert write_private_text(tmp, "abc")
+        match sha256_file(tmp) {
+            .Some(hex) => assert hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            .None => assert false
+        }
+        let _ = remove_tree_quiet(tmp)
+    }
+}
+
+test "start_download rejects unknown models" {
+    provide { std.sys.Host, std.sys.Threads.Live, HostBridge, EngineShim } {
+        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = "${base}/talktm-dl-${std.sys.Process.pid()}"
+        let _ = remove_tree_quiet(tmp)
+        let paths_opt: Option<talk_core.Paths> = try { .Some(talk_core.paths_from(.Some(tmp.clone()), .None)?) } catch { std.Malformed { .. } => .None }
+        let paths = match paths_opt { .Some(v) => v, .None => { assert false; return } }
+        let rt_opt: Option<talk_core.Runtime> = try { .Some(talk_core.Runtime.new(move talk_core.clone_paths(paths), move talk_core.Settings {})?) } catch { std.json.Bad { .. } => .None }
+        let rt = match rt_opt { .Some(v) => v, .None => { assert false; return } }
+        let h_opt = HostHandle.new(HostState { paths, runtime: rt, token: "tok".clone(), allow_shutdown: false })
+        let h = match h_opt { .Some(v) => v, .None => { assert false; return } }
+        let res = start_download(h, "no-such-model")
+        assert res is .UnknownModel
+        let _ = remove_tree_quiet(tmp)
+    }
+}

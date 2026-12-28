@@ -6,16 +6,26 @@ progress bars, scrolling). No SwiftUI/AppKit views are used for the app: the
 sidebar, cards, buttons, fields, switches, pages and compact floating panel are
 Blood `ui` nodes rendered by the Blood Metal host.
 
-The existing C/Zig core stays behind `include/talk.h`:
+Everything except the native model engine and thin OS adapters is Blood:
 
-- `bridge/bridge.c` is a tiny FFI shim: it starts `libtalk`, forwards its
-  background event JSON to a bounded poll queue, and boxes `talk_call`
-  requests/responses. It has no app logic.
+- `core/` is the pure Blood core package: text and Markdown pipeline,
+  pronunciation dictionary, chunker, settings/paths/token rules, model
+  catalog/download logic, queue/player/runtime state machine, history,
+  briefing prompts/answers, event ring and snapshot JSON.
+- `src/` is the app/host layer: host state and persistence, engine worker,
+  model downloads, local ASR answers, briefing worker, extension pairing,
+  loopback HTTP/SSE server, API dispatch, the `talktome` CLI, agent hooks and
+  installers, and the Blood UI app (`main.blood`).
+- `bridge/engine_shim.c` is a stateless C FFI over `engine/talk_engine.h` and
+  `engine/talk_audio.h` (TTS, local LLM, ASR, audio output). No policy, queue
+  or settings live there.
 - `bridge/platform_mac.m` is a thin macOS adapter for system frameworks Blood
   does not expose: Services, Open With, Accessibility selected-text reads,
   Finder selection, the speech/microphone listener, permissions, launch at
   login, and resource lookup. It holds no app state or layout; results come
   back to Blood as queued JSON events or bytes.
+- `bridge/bridge.c` only owns the UI wake pipe and a hard `_exit` that skips
+  GPU static destructors.
 - `ui.desktop` (Blood's own macOS shell package) provides the native open
   file dialog, reveal-in-Finder, external links and notifications.
 - System-wide hotkeys are registered directly with Carbon
@@ -25,33 +35,36 @@ The existing C/Zig core stays behind `include/talk.h`:
 
 ## Build and run
 
-On a Mac with the Metal toolchain, build the engine and core library first:
+On a Mac with CMake, Ninja, the Metal toolchain and the Blood compiler:
 
 ```sh
-zig build --release lib
-```
-
-Then build the Blood app (Blood 0.0.25+):
-
-```sh
+git submodule update --init
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD=blood blood/build.sh
+BUILD_ENGINE=1 BLOOD=blood blood/build.sh
 open zig-out/TalkToMe.app
 ```
 
-`blood/build.sh` builds `zig-out/bin/talktome-blood`, then assembles and signs
-`zig-out/TalkToMe.app` (the final `TalkToMe` / `dev.talktome.app` identity)
-with the shaders, `talktome` CLI, integrations and VS Code VSIX in
-`Contents/Resources`. Set `BLOOD_APP_OUT=/path/to/App.app` to build a separate
-comparison bundle. It uses the same stable signing identity
-order as `macos/build-app.sh` (`TALKTOME_SIGN_IDENTITY`, "Talk to Me Dev",
-"Apple Development", then ad hoc). You can also run the bare binary
-`./zig-out/bin/talktome-blood`; it finds the CLI, resources and shaders in the
-`zig-out` layout.
+`blood/build.sh` builds the native engine archive with CMake, builds
+`zig-out/bin/talktome` and `zig-out/bin/talktome-blood`, installs integration
+files for the standalone CLI, packages `zig-out/talk-to-me.vsix`, then
+assembles and signs `zig-out/TalkToMe.app` (the final `TalkToMe` /
+`dev.talktome.app` identity) with the shaders, `talktome` CLI, integrations
+and VSIX in `Contents/Resources`. Set `BLOOD_APP_OUT=/path/to/App.app` to
+build a separate comparison bundle. It uses the same stable signing identity
+order (`TALKTOME_SIGN_IDENTITY`, "Talk to Me Dev", "Apple Development", then
+ad hoc). You can also run the bare binary `./zig-out/bin/talktome-blood`; it
+finds the CLI, resources and shaders in the `zig-out` layout.
 
-`BUILD_ENGINE=1` runs `zig build --release lib` from `build.sh`. The binary
-finds `default.metallib` and `ggml-tensor.metallib` beside it in
-`zig-out/bin/` (or in `Contents/Resources` inside the bundle).
+`BUILD_ENGINE=1` rebuilds the CMake engine archive; later runs reuse
+`.build/engine/libtalk_engine_all.a`. The binary finds `default.metallib` and
+`ggml-tensor.metallib` beside it in `zig-out/bin/` (or in `Contents/Resources`
+inside the bundle).
+
+Unit tests live in `core/*_tests.blood` and `src/host_*_tests.blood`:
+
+```sh
+cd blood && blood test .
+```
 
 ## What works
 
@@ -98,7 +111,7 @@ finds `default.metallib` and `ggml-tensor.metallib` beside it in
   timeout, listening window, installed listening-model recognizer picker,
   yes/no words, `Summarizing…` status, test report, and microphone/speech
   permission prompts. Apple Speech listens on-device for yes/no; local
-  recognizers record a 16 kHz buffer and hand it to `talk_answer_audio`.
+  recognizers record a 16 kHz buffer and hand it to the Blood host’s local ASR path.
 - **Dictionary**: add/remove pronunciation entries and preview them.
 - **History**: replay/copy entries and clear history with confirmation.
 - **Shortcuts**: seven configurable global hotkeys registered with Carbon

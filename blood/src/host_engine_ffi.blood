@@ -27,5 +27,4 @@ pub shareable extern service EngineShim {
     fn btm_audio_pause(handle: u64) -> i32 = "btm_audio_pause"
     fn btm_audio_is_running(handle: u64) -> i32 = "btm_audio_is_running"
     fn btm_audio_free(handle: u64) = "btm_audio_free"
-    fn btm_prepare_exit() = "btm_prepare_exit"
 }

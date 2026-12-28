@@ -284,10 +284,3 @@ void btm_audio_free(uint64_t handle) {
     free(w->user);
     free(w);
 }
-
-/* ---------------------------------------------------------------- process exit */
-
-void btm_prepare_exit(void) {
-    fflush(NULL);
-    _exit(0);
-}

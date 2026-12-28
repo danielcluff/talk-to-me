@@ -9,11 +9,8 @@ const API_CAP: u64 = 524288u64
 const SELECTION_CAP: u64 = 1048576u64
 
 extern service Bridge {
-    fn btm_start(home: [u8], mut err: [u8]) -> i32 = "btm_start"
-    fn btm_poll_event(mut out: [u8]) -> u64 = "btm_poll_event"
     fn btm_wake_fd() -> i32 = "btm_wake_fd"
     fn btm_wake_drain() = "btm_wake_drain"
-    fn btm_call(method: [u8], path: [u8], body: [u8], mut out: [u8]) -> u64 = "btm_call"
     fn btm_exit() = "btm_exit"
 
     fn btm_platform_init() -> i32 = "btm_platform_init"
@@ -46,7 +43,7 @@ extern service Bridge {
     fn btm_start_apple_listen(seconds: i32, yes: [u8], no: [u8]) -> i32 = "btm_start_apple_listen"
     fn btm_start_local_record(seconds: i32) -> i32 = "btm_start_local_record"
     fn btm_listen_stop() = "btm_listen_stop"
-    fn btm_answer_recorded(mut out: [u8]) -> i64 = "btm_answer_recorded"
+    fn btm_recorded_pcm(mut out: [u8]) -> i64 = "btm_recorded_pcm"
 }
 
 // ---------------------------------------------------------------- API shapes
@@ -560,6 +557,7 @@ priv struct HotkeyBinding {
 }
 
 priv struct State {
+    host: talk_host.HostHandle
     page: Page = .Home
     player: PlayerState = PlayerState {}
     models: Vec<ModelInfo> = []
@@ -629,17 +627,14 @@ priv struct ApiResult {
     ok: bool
 }
 
-fn api(method: str, path: str, body: str, mut buf: std.bytes.Bytes) -> ApiResult needs { Bridge } {
-    let slice = buf.slice_mut(0, API_CAP)
-    let packed = Bridge.btm_call(method, path, body, mut slice)
-    let status = (packed >> 32u64).to_u32()
-    let total = packed & 0xffffffffu64
-    let n = if total < API_CAP { total } else { API_CAP }
-    let text = std.text.from_utf8_slice(slice[0..n]) ?? ""
+fn api(h: talk_host.HostHandle, method: str, path: str, body: str) -> ApiResult
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge }
+{
+    let res = talk_host.app_call(h, method, path, body)
     ApiResult {
-        status
-        body: move text
-        ok: status >= 200u32 && status < 300u32
+        status: res.status
+        body: res.body
+        ok: res.status >= 200u32 && res.status < 300u32
     }
 }
 
@@ -648,29 +643,29 @@ fn error_text(res: ApiResult) -> str {
     if e.error.len() > 0u64 { e.error } else { "Request failed (${res.status})" }
 }
 
-fn refresh_player(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
-    let res = api("GET", "/v1/player", "", mut buf)
+fn refresh_player(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let res = api(s.host, "GET", "/v1/player", "")
     if !res.ok { return }
     let parsed: Option<PlayerState> = try { .Some(std.json.decode<PlayerState>(res.body)?) } catch { std.json.Bad { .. } => .None }
     if move parsed is .Some(v) { s.player = move v }
 }
 
-fn refresh_models(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
-    let res = api("GET", "/v1/models", "", mut buf)
+fn refresh_models(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let res = api(s.host, "GET", "/v1/models", "")
     if !res.ok { return }
     let parsed: Option<ModelList> = try { .Some(std.json.decode<ModelList>(res.body)?) } catch { std.json.Bad { .. } => .None }
     if move parsed is .Some(v) { s.models = move v.models }
 }
 
-fn refresh_jobs(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
-    let res = api("GET", "/v1/jobs", "", mut buf)
+fn refresh_jobs(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let res = api(s.host, "GET", "/v1/jobs", "")
     if !res.ok { return }
     let parsed: Option<JobList> = try { .Some(std.json.decode<JobList>(res.body)?) } catch { std.json.Bad { .. } => .None }
     if move parsed is .Some(v) { s.jobs = move v.jobs }
 }
 
-fn refresh_settings(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
-    let res = api("GET", "/v1/settings", "", mut buf)
+fn refresh_settings(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let res = api(s.host, "GET", "/v1/settings", "")
     if !res.ok { return }
     let parsed: Option<Settings> = try { .Some(std.json.decode<Settings>(res.body)?) } catch { std.json.Bad { .. } => .None }
     if move parsed is .Some(v) {
@@ -699,8 +694,8 @@ fn refresh_settings(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
     }
 }
 
-fn refresh_pairing(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
-    let res = api("GET", "/v1/pair", "", mut buf)
+fn refresh_pairing(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let res = api(s.host, "GET", "/v1/pair", "")
     if !res.ok { return }
     let parsed: Option<PairList> = try { .Some(std.json.decode<PairList>(res.body)?) } catch { std.json.Bad { .. } => .None }
     if move parsed is .Some(v) {
@@ -718,15 +713,15 @@ fn refresh_pairing(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
     }
 }
 
-fn refresh_briefing(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
-    let res = api("GET", "/v1/briefing/status", "", mut buf)
+fn refresh_briefing(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let res = api(s.host, "GET", "/v1/briefing/status", "")
     if !res.ok { return }
     let parsed: Option<BriefingStatus> = try { .Some(std.json.decode<BriefingStatus>(res.body)?) } catch { std.json.Bad { .. } => .None }
     if move parsed is .Some(v) { s.awaiting_answer = v.awaiting_answer }
 }
 
-fn refresh_voices(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
-    let res = api("GET", "/v1/voices", "", mut buf)
+fn refresh_voices(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let res = api(s.host, "GET", "/v1/voices", "")
     if !res.ok {
         s.voices_loaded = true
         if res.status == 503u32 { s.notice = "Voices load once the voice model is ready." }
@@ -739,7 +734,7 @@ fn refresh_voices(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
     }
 }
 
-fn refresh_monitor(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn refresh_monitor(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     refresh_player(mut s, mut buf)
     refresh_models(mut s, mut buf)
     refresh_jobs(mut s, mut buf)
@@ -749,7 +744,7 @@ fn refresh_monitor(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
     refresh_permissions(mut s)
 }
 
-fn refresh_all(mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn refresh_all(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     refresh_monitor(mut s, mut buf)
 }
 
@@ -1004,23 +999,23 @@ fn integration_source_index(i: u64) -> u64 {
     }
 }
 
-fn patch_source(mut s: State, index: u64, patch: SourcePatch, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn patch_source(mut s: State, index: u64, patch: SourcePatch, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     let m: Map<str, SourcePatch> = Map.new()
     m.insert(source_key(index).clone(), patch.clone())
     patch_settings(SettingsPatch { sources: .Some(m) }, mut s, mut buf)
 }
 
-fn apply_file_policy(path: str, first: bool, app: str, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn apply_file_policy(path: str, first: bool, app: str, mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     let body = std.json.encode(SpeakFilePath {
         path: path.clone()
         policy: if first { "interrupt" } else { "queue" }
         source: SpeakSource { app: app.clone(), label: "" }
     })
-    let res = api("POST", "/v1/speak/file", body, mut buf)
+    let res = api(s.host, "POST", "/v1/speak/file", body)
     if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
 }
 
-fn read_file_list(paths: Vec<str>, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn read_file_list(paths: Vec<str>, mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     let total = paths.len()
     let readable: Vec<str> = []
     for i in 0..total {
@@ -1043,13 +1038,13 @@ fn read_file_list(paths: Vec<str>, mut s: State, mut buf: std.bytes.Bytes) needs
 
 // ---------------------------------------------------------------- actions
 
-fn patch_settings(patch: SettingsPatch, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn patch_settings(patch: SettingsPatch, mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     let body = std.json.encode(patch)
-    let res = api("PATCH", "/v1/settings", body, mut buf)
+    let res = api(s.host, "PATCH", "/v1/settings", body)
     if !res.ok { s.notice = error_text(res) } else { refresh_settings(mut s, mut buf) }
 }
 
-fn speak_to(text: str, voice: Option<str>, app: str, label: str, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn speak_to(text: str, voice: Option<str>, app: str, label: str, mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     let own_voice: Option<str> = match voice {
         .Some(v) => .Some(v.clone())
         .None => .None
@@ -1060,11 +1055,11 @@ fn speak_to(text: str, voice: Option<str>, app: str, label: str, mut s: State, m
         policy: "interrupt"
         source: SpeakSource { app: app.clone(), label: label.clone() }
     })
-    let res = api("POST", "/v1/speak", body, mut buf)
+    let res = api(s.host, "POST", "/v1/speak", body)
     if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
 }
 
-fn speak_text(text: str, voice: Option<str>, app: str, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn speak_text(text: str, voice: Option<str>, app: str, mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     speak_to(text, voice, app, "", mut s, mut buf)
 }
 
@@ -1357,14 +1352,14 @@ fn editor_cli(index: u64) -> str needs { std.sys.Env, std.sys.Fs } {
     ""
 }
 
-fn brief_patch_settings(patch: BriefingPatch, mut s: State, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn brief_patch_settings(patch: BriefingPatch, mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     patch_settings(SettingsPatch { briefing: .Some(patch.clone()) }, mut s, mut buf)
 }
 
-fn perform_read_selection(mut s: State, mut buf: std.bytes.Bytes, mut sel: std.bytes.Bytes) needs { Bridge } {
+fn perform_read_selection(mut s: State, mut buf: std.bytes.Bytes, mut sel: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     if s.awaiting_answer {
         let body = std.json.encode(AnswerBody { answer: "yes" })
-        let _ = api("POST", "/v1/briefing/answer", body, mut buf)
+        let _ = api(s.host, "POST", "/v1/briefing/answer", body)
         refresh_briefing(mut s, mut buf)
         refresh_player(mut s, mut buf)
         return
@@ -1391,7 +1386,7 @@ fn perform_read_selection(mut s: State, mut buf: std.bytes.Bytes, mut sel: std.b
     }
 }
 
-fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.bytes.Bytes, sh: ui.Window) needs { Bridge, ui.WindowHost, ui.desktop.Host, std.sys.Env, std.sys.Process, std.sys.Fs } {
+fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.bytes.Bytes, sh: ui.Window) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge, ui.WindowHost, ui.desktop.Host, std.sys.Env } {
     match act {
         .Refresh => {
             refresh_monitor(mut s, mut buf)
@@ -1401,10 +1396,10 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
                 start_integrations_refresh(mut s, mut buf)
             }
         }
-        .Toggle => { let _ = api("POST", "/v1/player/toggle", "", mut buf); refresh_player(mut s, mut buf) }
-        .Stop => { let _ = api("POST", "/v1/player/stop", "", mut buf); refresh_player(mut s, mut buf) }
-        .Skip => { let _ = api("POST", "/v1/player/skip", "", mut buf); refresh_player(mut s, mut buf) }
-        .Next => { let _ = api("POST", "/v1/player/next", "", mut buf); refresh_player(mut s, mut buf) }
+        .Toggle => { let _ = api(s.host, "POST", "/v1/player/toggle", ""); refresh_player(mut s, mut buf) }
+        .Stop => { let _ = api(s.host, "POST", "/v1/player/stop", ""); refresh_player(mut s, mut buf) }
+        .Skip => { let _ = api(s.host, "POST", "/v1/player/skip", ""); refresh_player(mut s, mut buf) }
+        .Next => { let _ = api(s.host, "POST", "/v1/player/next", ""); refresh_player(mut s, mut buf) }
         .ReadClipboard => {
             if sh.clipboard_read() is .Some(txt) {
                 if txt.len() > 0u64 {
@@ -1438,7 +1433,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
                         policy: "interrupt"
                         source: SpeakSource { app: "file", label: "" }
                     })
-                    let res = api("POST", "/v1/speak/file", body, mut buf)
+                    let res = api(s.host, "POST", "/v1/speak/file", body)
                     if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
                     refresh_player(mut s, mut buf)
                 }
@@ -1469,7 +1464,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .ModelDownload(i) => {
             if i < s.models.len() {
                 let id = s.models[i].id.clone()
-                let res = api("POST", "/v1/models/${id}/download", "{}", mut buf)
+                let res = api(s.host, "POST", "/v1/models/${id}/download", "{}")
                 if !res.ok { s.notice = error_text(res) }
                 refresh_models(mut s, mut buf)
             }
@@ -1477,14 +1472,14 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .ModelCancel(i) => {
             if i < s.models.len() {
                 let id = s.models[i].id.clone()
-                let _ = api("POST", "/v1/models/${id}/cancel", "{}", mut buf)
+                let _ = api(s.host, "POST", "/v1/models/${id}/cancel", "{}")
                 refresh_models(mut s, mut buf)
             }
         }
         .ModelActivate(i) => {
             if i < s.models.len() {
                 let id = s.models[i].id.clone()
-                let res = api("POST", "/v1/models/${id}/activate", "{}", mut buf)
+                let res = api(s.host, "POST", "/v1/models/${id}/activate", "{}")
                 if !res.ok { s.notice = error_text(res) }
                 s.voices_loaded = false
                 refresh_all(mut s, mut buf)
@@ -1493,7 +1488,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .ModelDeleteConfirm(i) => {
             if i < s.models.len() {
                 let id = s.models[i].id.clone()
-                let res = api("DELETE", "/v1/models/${id}", "", mut buf)
+                let res = api(s.host, "DELETE", "/v1/models/${id}", "")
                 if !res.ok { s.notice = error_text(res) }
                 s.voices_loaded = false
                 refresh_all(mut s, mut buf)
@@ -1502,7 +1497,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .ModelClean(i) => {
             if i < s.models.len() {
                 let id = s.models[i].id.clone()
-                let res = api("POST", "/v1/models/${id}/clean", "{}", mut buf)
+                let res = api(s.host, "POST", "/v1/models/${id}/clean", "{}")
                 if !res.ok { s.notice = error_text(res) }
                 refresh_models(mut s, mut buf)
             }
@@ -1523,17 +1518,17 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
             }
         }
         .RemoveJob(id) => {
-            let _ = api("DELETE", "/v1/jobs/${id}", "", mut buf)
+            let _ = api(s.host, "DELETE", "/v1/jobs/${id}", "")
             refresh_jobs(mut s, mut buf)
             refresh_player(mut s, mut buf)
         }
         .ReplayJob(id) => {
-            let res = api("POST", "/v1/jobs/${id}/replay", "{}", mut buf)
+            let res = api(s.host, "POST", "/v1/jobs/${id}/replay", "{}")
             if !res.ok { s.notice = error_text(res) }
             refresh_player(mut s, mut buf)
         }
         .CopyJob(id) => {
-            let res = api("GET", "/v1/jobs/${id}", "", mut buf)
+            let res = api(s.host, "GET", "/v1/jobs/${id}", "")
             if res.ok {
                 let d = try { std.json.decode<JobDetail>(res.body)? } catch { std.json.Bad { .. } => JobDetail {} }
                 if d.text.len() > 0u64 {
@@ -1544,12 +1539,12 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
             }
         }
         .ClearHistoryConfirm => {
-            let _ = api("DELETE", "/v1/history", "", mut buf)
+            let _ = api(s.host, "DELETE", "/v1/history", "")
             refresh_jobs(mut s, mut buf)
         }
         .Answer(yes) => {
             let body = std.json.encode(AnswerBody { answer: if yes { "yes" } else { "no" } })
-            let _ = api("POST", "/v1/briefing/answer", body, mut buf)
+            let _ = api(s.host, "POST", "/v1/briefing/answer", body)
             refresh_briefing(mut s, mut buf)
             refresh_player(mut s, mut buf)
         }
@@ -1636,7 +1631,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
             s.notice = "Briefing settings saved."
         }
         .BriefTest => {
-            let res = api("POST", "/v1/briefing/test", "{}", mut buf)
+            let res = api(s.host, "POST", "/v1/briefing/test", "{}")
             if !res.ok { s.notice = error_text(res) } else { s.notice = "Test report queued." }
             refresh_player(mut s, mut buf)
         }
@@ -1665,7 +1660,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         }
         .ReadSelection => perform_read_selection(mut s, mut buf, mut sel)
         .LastReport => {
-            let res = api("POST", "/v1/briefing/last", "{}", mut buf)
+            let res = api(s.host, "POST", "/v1/briefing/last", "{}")
             if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
             refresh_player(mut s, mut buf)
         }
@@ -1734,12 +1729,12 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
             patch_source(mut s, i, SourcePatch { voice: .Some(voice) }, mut buf)
         }
         .PairApprove(id) => {
-            let res = api("POST", "/v1/pair/${id}/approve", "{}", mut buf)
+            let res = api(s.host, "POST", "/v1/pair/${id}/approve", "{}")
             if !res.ok { s.notice = error_text(res) } else { s.notice = "Browser extension approved." }
             refresh_pairing(mut s, mut buf)
         }
         .PairDeny(id) => {
-            let res = api("POST", "/v1/pair/${id}/deny", "{}", mut buf)
+            let res = api(s.host, "POST", "/v1/pair/${id}/deny", "{}")
             if !res.ok { s.notice = error_text(res) } else { s.notice = "Browser extension denied." }
             refresh_pairing(mut s, mut buf)
         }
@@ -1747,7 +1742,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
             if i < s.paired.len() {
                 let origin = s.paired[i].clone()
                 let body = std.json.encode(ForgetBody { origin })
-                let res = api("POST", "/v1/pair/forget", body, mut buf)
+                let res = api(s.host, "POST", "/v1/pair/forget", body)
                 if !res.ok { s.notice = error_text(res) } else { s.notice = "Removed paired extension." }
                 refresh_pairing(mut s, mut buf)
             }
@@ -2966,7 +2961,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 
-fn handle_core_event(mut s: State, ev: CoreEvent, mut buf: std.bytes.Bytes) needs { Bridge } {
+fn handle_core_event(mut s: State, ev: CoreEvent, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     if ev.kind == "briefing" {
         if ev.state == "summarizing" { s.summary_status = "summarizing" }
         else { s.summary_status = "" }
@@ -3004,7 +2999,7 @@ fn handle_core_event(mut s: State, ev: CoreEvent, mut buf: std.bytes.Bytes) need
     refresh_briefing(mut s, mut buf)
 }
 
-fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Bytes) needs { Bridge, std.sys.Process, std.sys.Fs } {
+fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     if ev.kind == "service_text" || ev.kind == "open_text" {
         if ev.text.len() > 0u64 {
             speak_to(ev.text, .None, "service", "", mut s, mut buf)
@@ -3017,22 +3012,19 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
     } else if ev.kind == "speech_answer" {
         s.listening = false
         let body = std.json.encode(AnswerBody { answer: if ev.yes { "yes" } else { "no" } })
-        let _ = api("POST", "/v1/briefing/answer", body, mut buf)
+        let _ = api(s.host, "POST", "/v1/briefing/answer", body)
         refresh_briefing(mut s, mut buf)
         refresh_player(mut s, mut buf)
     } else if ev.kind == "record_done" {
         s.listening = false
-        let slice = buf.slice_mut(0, 65536u64)
-        let n = Bridge.btm_answer_recorded(mut slice)
+        let slice = buf.slice_mut(0, API_CAP)
+        let n = Bridge.btm_recorded_pcm(mut slice)
         if n > 0i64 {
-            let raw = std.text.from_utf8_slice(slice[0..n.to_u64()]) ?? ""
-            let reply: Option<AnswerReply> = try { .Some(std.json.decode<AnswerReply>(raw)?) } catch { std.json.Bad { .. } => .None }
-            if move reply is .Some(rep) {
-                if rep.transcript.len() > 0u64 {
-                    s.notice = "Heard: “${rep.transcript}”"
-                } else if rep.error.len() > 0u64 {
-                    s.notice = rep.error
-                }
+            let raw: [u8] = slice[0..n.to_u64()]
+            let res = talk_host.app_answer_audio(s.host, raw)
+            match res {
+                .Ok(rep) => if rep.transcript.len() > 0u64 { s.notice = "Heard: “${rep.transcript}”" },
+                .Err(err) => { s.notice = err }
             }
         } else {
             s.notice = "Could not understand the recorded answer."
@@ -3211,17 +3203,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 // ---------------------------------------------------------------- entry
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Bridge, std.sys.Host } {
-        let state = State {}
-        let err_buf = std.bytes.Bytes.zeroed(512)
-        let err_slice = err_buf.slice_mut(0, 512)
-        let rc = Bridge.btm_start(b"", mut err_slice)
-        if rc != 0 {
-            state.start_error = std.text.from_utf8_slice(err_slice) ?? "Talk to Me could not start"
-        }
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Bridge, std.sys.Host, std.sys.Threads.Live, talk_host.EngineShim, talk_host.HostBridge, std.os.Libc } {
+        let start = talk_host.app_start()
+        let state = State { host: start.host, start_error: if start.rc != 0i32 { start.error } else { "".clone() } }
+        let rc = start.rc
         let api_buf = std.bytes.Bytes.zeroed(API_CAP)
         let sel_buf = std.bytes.Bytes.zeroed(SELECTION_CAP)
-        if rc == 0 {
+        if rc == 0i32 {
             refresh_all(mut state, mut api_buf)
             refresh_cli_status(mut state, mut api_buf)
             if !has_installed_voice(state) { state.page = .Models }
@@ -3229,6 +3217,7 @@ pub fn main() -> u8 {
 
         let sh = ui.Window.open(1040.0, 720.0, "Talk to Me", .Dark, ui.SurfaceMode.Standard { start_hidden: true })
         if !sh.is_open() {
+            talk_host.app_flush_exit(state.host)
             Bridge.btm_exit()
             return 2u8
         }
@@ -3251,6 +3240,7 @@ pub fn main() -> u8 {
         let ev_chunk_buf = std.bytes.Bytes.zeroed(4096)
         let platform_ev_buf = std.bytes.Bytes.zeroed(65536u64)
         let next_refresh = std.perf.now_ns() + 500_000_000u64
+        let event_cursor = talk_host.app_current_seq(state.host)
         let status_mode = -1i32
         let status_dim = -1i32
         let open = true
@@ -3286,8 +3276,10 @@ pub fn main() -> u8 {
             let had_event = false
             let ev_slice = ev_chunk_buf.slice_mut(0, 4096)
             while true {
-                let n = Bridge.btm_poll_event(mut ev_slice)
+                let pe = talk_host.app_poll_event(state.host, event_cursor, mut ev_slice)
+                let n = pe.n
                 if n == 0u64 { break }
+                event_cursor = pe.seq
                 let raw = std.text.from_utf8_slice(ev_slice[0..n]) ?? ""
                 let parsed: Option<CoreEvent> = try { .Some(std.json.decode<CoreEvent>(raw)?) } catch { std.json.Bad { .. } => .None }
                 if move parsed is .Some(ev) {
@@ -3395,6 +3387,7 @@ pub fn main() -> u8 {
         panel_w.close()
         sh.close()
         w.close()
+        talk_host.app_flush_exit(state.host)
         Bridge.btm_exit()
         0u8
     }

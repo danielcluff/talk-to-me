@@ -24,7 +24,7 @@ Package {
             include_dirs: ["bridge", "vendor"]
             c_flags: ["-std=c23", "-fobjc-arc"]
             lib_dirs: ["vendor"]
-            libs: ["talk", "talk_engine_all", "c++"]
+            libs: ["talk_engine_all", "c++"]
             frameworks: ["Foundation", "AppKit", "ApplicationServices", "Carbon", "AVFoundation", "Speech", "ServiceManagement", "Metal", "MetalKit", "Accelerate", "AudioToolbox", "CoreAudio"]
         }
     }

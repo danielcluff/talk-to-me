@@ -1,0 +1,38 @@
+namespace talk_host
+
+test "app API calls and event polling share host state" {
+    provide { std.sys.Host, std.sys.Threads.Live, HostBridge, EngineShim } {
+        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = "${base}/talktm-app-${std.sys.Process.pid()}"
+        let _ = remove_tree_quiet(tmp)
+        let paths_opt: Option<talk_core.Paths> = try { .Some(talk_core.paths_from(.Some(tmp.clone()), .None)?) } catch { std.Malformed { .. } => .None }
+        let paths = match paths_opt { .Some(v) => v, .None => { assert false; return } }
+        let rt_opt: Option<talk_core.Runtime> = try { .Some(talk_core.Runtime.new(move talk_core.clone_paths(paths), move talk_core.Settings {})?) } catch { std.json.Bad { .. } => .None }
+        let rt = match rt_opt { .Some(v) => v, .None => { assert false; return } }
+        let h_opt = HostHandle.new(HostState { paths, runtime: rt, token: "tok".clone(), allow_shutdown: false })
+        let h = match h_opt { .Some(v) => v, .None => { assert false; return } }
+        let player = app_call(h, "GET", "/v1/player", "")
+        assert player.status == 200u32
+        let p: Option<PlayerBody> = try { .Some(std.json.decode<PlayerBody>(player.body)?) } catch { std.json.Bad { .. } => .None }
+        match p {
+            .Some(v) => assert v.model == "kokoro" && v.state == "idle",
+            .None => assert false
+        }
+        let before = app_current_seq(h)
+        let sp = app_call(h, "POST", "/v1/speak", "{\"text\":\"hello world\"}")
+        assert sp.status == 202u32
+        let out = [0u8; 512]
+        let ev = app_poll_event(h, before, mut out)
+        assert ev.n > 0u64
+        assert ev.seq == before + 1u64
+        let ev_text = std.text.from_utf8_lossy(out[0..ev.n])
+        assert ev_text.contains("\"type\":\"job_queued\"")
+        let pcm = [0u8; 4]
+        let ans = app_answer_audio(h, pcm)
+        match ans {
+            .Err(e) => assert e == "NoLocalRecognizer",
+            .Ok(_) => assert false
+        }
+        let _ = remove_tree_quiet(tmp)
+    }
+}

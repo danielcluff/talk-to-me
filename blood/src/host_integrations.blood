@@ -633,6 +633,322 @@ fn remove_model_dir_quiet(path: str) -> bool needs { std.sys.Fs } {
     r
 }
 
+// ------------------------------------------------------------- herdr
+
+fn val_obj_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v is std.json.Value.Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            if keys.get(i) == key { return .Some(values.get(i).clone()) }
+        }
+    }
+    .None
+}
+
+fn val_is_str(v: std.json.Value, want: str) -> bool {
+    if v is std.json.Value.Str { value } { return value == want }
+    false
+}
+
+fn val_id_is(v: std.json.Value, id: str) -> bool {
+    match val_obj_get(v, "id") {
+        .Some(x) => val_is_str(x, id),
+        .None => false
+    }
+}
+
+fn layout_has_node(v: std.json.Value, name: str) -> bool {
+    if v is std.json.Value.Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            let k = keys.get(i)
+            let child = values.get(i)
+            if k == "id" && val_is_str(child, name) { return true }
+            if layout_has_node(child, name) { return true }
+        }
+    } else if v is std.json.Value.List { items } {
+        for i in 0..items.len() {
+            if layout_has_node(items.get(i), name) { return true }
+        }
+    }
+    false
+}
+
+fn block_value() -> std.json.Value {
+    let tr: Option<std.json.Value> = try { .Some(std.json.Value.parse("{\"id\":\"talk-to-me\",\"type\":\"block\",\"size\":{\"px\":380},\"content\":{\"mod\":\"talk-to-me\"}}")?) } catch { std.json.Bad { .. } => .None }
+    match tr { .Some(v) => v, .None => std.json.Value.Null }
+}
+
+fn block_value_work() -> std.json.Value {
+    let tr: Option<std.json.Value> = try { .Some(std.json.Value.parse("{\"id\":\"talk-to-me\",\"type\":\"block\",\"size\":{\"px\":26},\"content\":{\"mod\":\"talk-to-me\"}}")?) } catch { std.json.Bad { .. } => .None }
+    match tr { .Some(v) => v, .None => std.json.Value.Null }
+}
+
+struct ValTransform { value: std.json.Value, changed: bool }
+
+fn wrap_status_bar(v: std.json.Value) -> ValTransform {
+    match v {
+        .Object { keys, values } => {
+            if val_id_is(v, "status") {
+                // original status without its size; the row takes the size
+                let size_v: Option<std.json.Value> = val_obj_get(v, "size")
+                let st_b = std.json.object()
+                let n = std.num.min<u64>(keys.len(), values.len())
+                for i in 0..n {
+                    let k = keys.get(i)
+                    if k == "size" { continue }
+                    st_b.push(k, values.get(i).clone())
+                }
+                let status_node = st_b.finish()
+                let row = std.json.object()
+                row.push("id", .Str { value: "status-row".clone() })
+                row.push("type", .Str { value: "row".clone() })
+                let kids = std.buf.new<std.json.Value>()
+                kids.push(status_node)
+                kids.push(block_value())
+                row.push("children", .List { items: kids })
+                match size_v {
+                    .Some(sz) => row.push("size", sz),
+                    .None => {}
+                }
+                return ValTransform { value: row.finish(), changed: true }
+            }
+            let ob = std.json.object()
+            let changed = false
+            let n = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                let tr = wrap_status_bar(values.get(i).clone())
+                if tr.changed { changed = true }
+                ob.push(keys.get(i), tr.value)
+            }
+            ValTransform { value: ob.finish(), changed }
+        }
+        .List { items } => {
+            let out = std.buf.new<std.json.Value>()
+            let changed = false
+            for i in 0..items.len() {
+                let tr = wrap_status_bar(items.get(i).clone())
+                if tr.changed { changed = true }
+                out.push(tr.value)
+            }
+            ValTransform { value: .List { items: out }, changed }
+        }
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => ValTransform { value: v.clone(), changed: false }
+    }
+}
+
+fn append_to_work(v: std.json.Value) -> ValTransform {
+    match v {
+        .Object { keys, values } => {
+            let is_work = val_id_is(v, "work")
+            let ob = std.json.object()
+            let changed = false
+            let n = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                let k = keys.get(i)
+                let child = values.get(i).clone()
+                if is_work && k == "children" {
+                    if child is .List { items: src_items } {
+                        let items = src_items.clone()
+                        items.push(block_value_work())
+                        ob.push(k, .List { items })
+                        changed = true
+                        continue
+                    }
+                }
+                let tr = append_to_work(child)
+                if tr.changed { changed = true }
+                ob.push(k, tr.value)
+            }
+            ValTransform { value: ob.finish(), changed }
+        }
+        .List { items } => {
+            let out = std.buf.new<std.json.Value>()
+            let changed = false
+            for i in 0..items.len() {
+                let tr = append_to_work(items.get(i).clone())
+                if tr.changed { changed = true }
+                out.push(tr.value)
+            }
+            ValTransform { value: .List { items: out }, changed }
+        }
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => ValTransform { value: v.clone(), changed: false }
+    }
+}
+
+fn add_herdr_bar(tree: std.json.Value) -> Option<std.json.Value> {
+    if layout_has_node(tree, "talk-to-me") { return .Some(tree.clone()) }
+    let tr = wrap_status_bar(tree.clone())
+    if tr.changed { return .Some(tr.value) }
+    let tr2 = append_to_work(tree.clone())
+    if tr2.changed { return .Some(tr2.value) }
+    .None
+}
+
+fn mark_files_panel(v: std.json.Value) -> ValTransform {
+    match v {
+        .Object { keys, values } => {
+            let is_files = val_id_is(v, "files")
+            let ob = std.json.object()
+            let changed = false
+            let n = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                let k = keys.get(i)
+                let child = values.get(i).clone()
+                if is_files && k == "content" {
+                    if child is .Object { keys: ckeys, values: cvals } {
+                        let cb = std.json.object()
+                        let cn = std.num.min<u64>(ckeys.len(), cvals.len())
+                        for j in 0..cn {
+                            let ck = ckeys.get(j)
+                            let cv = cvals.get(j).clone()
+                            if ck == "mod" {
+                                let is_mod = val_is_str(cv, "files") || val_is_str(cv, "talk-to-me-files")
+                                if is_mod {
+                                    cb.push(ck, .Str { value: "talk-to-me-files".clone() })
+                                    changed = true
+                                    continue
+                                }
+                            }
+                            cb.push(ck, cv)
+                        }
+                        ob.push(k, cb.finish())
+                        continue
+                    }
+                }
+                let tr = mark_files_panel(child)
+                if tr.changed { changed = true }
+                ob.push(k, tr.value)
+            }
+            ValTransform { value: ob.finish(), changed }
+        }
+        .List { items } => {
+            let out = std.buf.new<std.json.Value>()
+            let changed = false
+            for i in 0..items.len() {
+                let tr = mark_files_panel(items.get(i).clone())
+                if tr.changed { changed = true }
+                out.push(tr.value)
+            }
+            ValTransform { value: .List { items: out }, changed }
+        }
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => ValTransform { value: v.clone(), changed: false }
+    }
+}
+
+fn has_files_panel(tree: std.json.Value) -> bool {
+    if tree is std.json.Value.Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            let k = keys.get(i)
+            let cv = values.get(i)
+            if k == "mod" && (val_is_str(cv, "files") || val_is_str(cv, "talk-to-me-files")) { return true }
+            if has_files_panel(cv) { return true }
+        }
+    } else if tree is std.json.Value.List { items } {
+        for i in 0..items.len() { if has_files_panel(items.get(i)) { return true } }
+    }
+    false
+}
+
+fn count_substr(s: str, needle: str) -> u64 {
+    let n = 0u64
+    let from = 0u64
+    loop {
+        match find_from(s, needle, from) {
+            .Some(i) => { n += 1u64; from = i + needle.len }
+            .None => break
+        }
+    }
+    n
+}
+
+fn herdr_file_rows(original: str) -> Option<str> {
+    let row = "h_flex().id(`file-$${path}`)"
+    if count_substr(original, row) != 1u64 { return .None }
+    if !contains(original, "this.on = on") || !contains(original, "entry.dir") { return .None }
+    let replaced = std.text.replace(original, row, "withReadMenu(h_flex().id(`file-$${path}`), this.root, this.on, entry, path)")
+    .Some(concat2("import { withReadMenu } from \"./file-row.js\";\n", replaced))
+}
+
+fn write_json_file_plain(path: str, data: str) -> bool needs { std.sys.Fs } {
+    write_file(path, data, false)
+}
+
+pub fn install_herdr(install: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    let home = match home_dir() { .Some(v) => v, .None => fail ClientError { msg: "HOME is not set" } }
+    let root = talk_core.path_join(talk_core.path_join(home, ".config"), "herdr-app")
+    let dst = talk_core.path_join(talk_core.path_join(root, "mods"), "talk-to-me")
+    let files_dir = talk_core.path_join(talk_core.path_join(root, "mods"), "talk-to-me-files")
+    let layout = talk_core.path_join(talk_core.path_join(root, "layouts"), "talk-to-me.json")
+    let linked = talk_core.path_join(talk_core.path_join(talk_core.path_join(home, ".local"), "bin"), "herdr-app")
+    let app = if int_path_exists(linked) { linked } else { "herdr-app".clone() }
+    if !install {
+        let args1 = Vec.new<str>()
+        args1.push("do".clone()); args1.push("layout.switch".clone()); args1.push("{\"name\":\"main\"}".clone())
+        let _ = int_run_tool(app, args1)
+        let _ = try { std.sys.Fs.remove(layout)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = remove_model_dir_quiet(dst)
+        let _ = remove_model_dir_quiet(files_dir)
+        return "herdr: mods and layout removed".clone()
+    }
+    let src_base = match source_dir() { .Some(v) => v, .None => fail ClientError { msg: "integration files not found next to the executable" } }
+    let src = talk_core.path_join(talk_core.path_join(src_base, "herdr"), "talk-to-me")
+    let cli = match cli_path() { .Some(v) => v, .None => fail ClientError { msg: "cannot find the talktome executable" } }
+    let herdr_files: [str; 2] = ["main.js", "mod.json"]
+    for i in 0..herdr_files.len {
+        if !copy_with_cli(talk_core.path_join(src, herdr_files[i]), talk_core.path_join(dst, herdr_files[i]), cli) {
+            fail ClientError { msg: "cannot copy Herdr mod files" }
+        }
+    }
+    let check_args = Vec.new<str>()
+    check_args.push("check".clone()); check_args.push(dst.clone())
+    if !int_run_tool(app.clone(), check_args) { fail ClientError { msg: "herdr-app check failed for the Talk to Me bar" } }
+    let base = if int_path_exists(layout) { layout.clone() } else { talk_core.path_join(talk_core.path_join(root, "layouts"), "main.json") }
+    let data = match read_text_file(base) { .Some(v) => v, .None => fail ClientError { msg: "open Herdr once, then install again to add the layout" } }
+    let tree_opt: Option<std.json.Value> = try { .Some(std.json.Value.parse(data)?) } catch { std.json.Bad { .. } => .None }
+    let tree = match tree_opt { .Some(v) => v, .None => fail ClientError { msg: "could not read Herdr's layout" } }
+    let added = match add_herdr_bar(tree) {
+        .Some(v) => v,
+        .None => fail ClientError { msg: "could not find Herdr's work area" }
+    }
+    let panel = has_files_panel(added)
+    let original_opt = read_text_file(talk_core.path_join(talk_core.path_join(talk_core.path_join(root, "mods"), "files"), "main.js"))
+    let original = original_opt ?? ""
+    let adapted_opt = herdr_file_rows(original)
+    let adapted = match adapted_opt { .Some(v) => v, .None => "" }
+    let out_msg = std.bytes.Bytes.new()
+    let final_tree = if panel {
+        let marked = mark_files_panel(added)
+        if marked.changed && adapted.len > 0u64 {
+            if !write_file(talk_core.path_join(files_dir, "mod.json"), "{\"place\":\"none\"}\n", false) { fail ClientError { msg: "cannot write Herdr Files mod" } }
+            let row_src = talk_core.path_join(src, "file-row.js")
+            let row_data = match read_text_file(row_src) { .Some(v) => v, .None => fail ClientError { msg: "missing Herdr file-row.js" } }
+            if !write_file(talk_core.path_join(files_dir, "file-row.js"), row_data, false) { fail ClientError { msg: "cannot write Herdr Files mod" } }
+            if !write_file(talk_core.path_join(files_dir, "main.js"), adapted, false) { fail ClientError { msg: "cannot write Herdr Files mod" } }
+            let check2 = Vec.new<str>()
+            check2.push("check".clone()); check2.push(files_dir.clone())
+            if !int_run_tool(app.clone(), check2) { fail ClientError { msg: "herdr-app check failed for the Files panel" } }
+            out_msg.push_str("Herdr: right-click a local document in Files to read it aloud.\n")
+            marked.value
+        } else {
+            out_msg.push_str("Herdr: unrecognized Files panel. Kept the existing panel without adding a menu.\n")
+            added
+        }
+    } else {
+        out_msg.push_str("Herdr: unrecognized Files panel. Kept the existing panel without adding a menu.\n")
+        added
+    }
+    let pretty = std.json.encode_pretty<std.json.Value>(final_tree)
+    if !write_json_file_plain(layout, pretty) { fail ClientError { msg: "cannot write Herdr layout" } }
+    let switch_args = Vec.new<str>()
+    switch_args.push("do".clone()); switch_args.push("layout.switch".clone()); switch_args.push("{\"name\":\"talk-to-me\"}".clone())
+    let switched = int_run_tool(app, switch_args)
+    out_msg.push_str("Herdr: installed the Talk to Me layout")
+    if switched { out_msg.push_str(" (now shown)\n") } else { out_msg.push_str(" (pick it with ctrl-shift-l)\n") }
+    out_msg.into_str() ?? ""
+}
+
 pub fn install_target(target: str, install: bool) -> Result<str, ClientError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError }
 {
@@ -640,6 +956,6 @@ pub fn install_target(target: str, install: bool) -> Result<str, ClientError>
     if target == "claude" { return .Ok { value: install_claude(install)? } }
     if target == "codex" { return .Ok { value: install_codex(install)? } }
     if target == "opencode" { return .Ok { value: install_opencode(install)? } }
-    if target == "herdr" { return .Err { error: ClientError { msg: "herdr install is not ported yet" } } }
+    if target == "herdr" { return .Ok { value: install_herdr(install)? } }
     .Err { error: ClientError { msg: "unknown target ${target}" } }
 }

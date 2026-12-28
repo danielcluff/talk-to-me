@@ -22,7 +22,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "talk.h"
 
 extern void btm_wake_notify(void);
 
@@ -1097,8 +1096,7 @@ int32_t btm_start_local_record(int32_t seconds) {
     return 0;
 }
 
-int64_t btm_answer_recorded(char *out, size_t cap) {
-    if (out && cap) out[0] = '\0';
+int64_t btm_recorded_pcm(char *out, size_t cap) {
     NSData *pcm = nil;
     if (g_pcm_lock) {
         @synchronized(g_pcm_lock) {
@@ -1107,11 +1105,7 @@ int64_t btm_answer_recorded(char *out, size_t cap) {
         }
     }
     if (!pcm || pcm.length < sizeof(float)) return -1;
-    const float *samples = (const float *)pcm.bytes;
-    char *reply = talk_answer_audio(samples, pcm.length / sizeof(float), 16000);
-    if (!reply) return -2;
-    size_t n = strlen(reply);
-    size_t w = btm_copy_out(reply, n, out, cap);
-    talk_free(reply);
-    return (int64_t)w;
+    if (!out || cap < pcm.length) return -2;
+    memcpy(out, pcm.bytes, pcm.length);
+    return (int64_t)pcm.length;
 }

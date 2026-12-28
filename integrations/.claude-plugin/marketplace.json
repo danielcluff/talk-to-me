@@ -6,7 +6,7 @@
     {
       "name": "talk-to-me",
       "source": "./claude-code",
-      "description": "Speaks each Claude Code reply aloud with Talk to Me when a turn ends, and adds a skill for saying things mid-task."
+      "description": "Read a local file from the Claude Code conversation menu or /read-file. Also speaks replies and provides a skill for speaking mid-task."
     }
   ]
 }

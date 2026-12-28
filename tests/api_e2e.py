@@ -109,6 +109,72 @@ try:
     except Exception: hist_ok = False
     check("history.json stays valid", hist_ok, raw_hist[:200])
 
+    # --- File menus pass one path. Only synthetic documents are used here.
+    def document(name, data):
+        path = os.path.abspath(os.path.join(WORK, name))
+        with open(path, "wb") as f: f.write(data)
+        return path
+    def read_file(path):
+        return req("POST", "/v1/speak/file", {"path": path}, token=token)
+    md = document("What's new (1).MD", b"# Welcome\n\n**All the words.**\n")
+    rc, out, err = cli("--file", md)
+    check("file: CLI handles spaces and punctuation", rc == 0 and "speaking j_" in out, err)
+    if rc == 0:
+        st, d, _ = req("GET", "/v1/jobs/" + out.split()[1], token=token)
+        check("file: reads rendered Markdown with the clicked basename", st == 200 and
+              d["job"]["label"] == os.path.basename(md) and d["job"]["app"] == "file" and
+              "All the words." in d["text"] and "**" not in d["text"], d)
+    txt = document("notes.text", b"**Plain text.**")
+    st, j, _ = read_file(txt)
+    st, d, _ = req("GET", "/v1/jobs/" + j["job_id"], token=token)
+    check("file: preserves plain text", st == 200 and "**Plain text.**" in d["text"], d)
+    check("file: unsupported extension never spoken as text", cli("--file", md + ".pdf")[0] != 0)
+    check("file: rejects relative API paths", read_file("notes.txt")[0] == 400)
+    check("file: missing target", read_file(md + ".txt")[0] == 404)
+    check("file: binary and invalid UTF-8 rejected", all(read_file(document("bad.txt", b))[0] == 400 for b in (b"a\0b", b"a\xffb")))
+    check("file: too large", read_file(document("huge.txt", b"x" * (2**21 + 1)))[0] == 413)
+    folder = os.path.abspath(os.path.join(WORK, "folder.txt"))
+    os.makedirs(folder, exist_ok=True)
+    check("file: directory rejected", read_file(folder)[0] == 400)
+
+    # ChatGPT's Open in menu appends a single path after its fixed arguments.
+    config = document("config.toml", b'notify = ["example"]\n[desktop]\nfoo = true\n')
+    previous = open(config, "rb").read()
+    desktop = dict(ENV, CODEX_HOME=os.path.abspath(WORK), HOME=os.path.abspath(WORK))
+    rc, _, err = cli("install", "chatgpt", env=desktop)
+    check("ChatGPT: add file handler", rc == 0, err)
+    installed = open(config, "rb").read()
+    settings = tomllib.loads(installed.decode())
+    handler = settings["desktop"]["custom_file_handlers"]["talk-to-me"]
+    check("ChatGPT: local file command only", settings["notify"] == ["example"] and
+          handler["args"] == ["--file"] and not handler["supports_ssh"] and
+          os.path.samefile(handler["command"], BIN) and handler["icon"].startswith("data:image/png;base64,"))
+    sent = subprocess.run([handler["command"], *handler["args"], document("ChatGPT file.txt", b"Hello.")],
+                          env=desktop, capture_output=True, text=True, timeout=15)
+    check("ChatGPT: file reaches local reader", sent.returncode == 0 and "speaking j_" in sent.stdout, sent.stderr)
+    check("ChatGPT: updating does not duplicate the menu", cli("install", "chatgpt", env=desktop)[0] == 0 and
+          open(config, "rb").read() == installed)
+    check("ChatGPT: remove only our handler", cli("uninstall", "chatgpt", env=desktop)[0] == 0 and
+          open(config, "rb").read() == previous)
+
+    secret = b"EXAMPLE=private-fixture-value"
+    private = [document(name, secret) for name in (".env", ".env.local", "dev.ENV", ".env.example.txt")]
+    link = os.path.abspath(os.path.join(WORK, "alias.txt"))
+    os.symlink(private[0], link)
+    for path in private + [link]:
+        st, j, _ = read_file(path)
+        check("file: accepts " + os.path.basename(path), st == 202 and j.get("chunks", 0) > 0, j)
+        if st == 202:
+            st, d, raw = req("GET", "/v1/jobs/" + j["job_id"], token=token)
+            check("file: private job hidden or has no text", st == 404 or
+                  (st == 200 and not d["job"]["has_text"] and not d["text"] and not d["job"]["preview"]), st)
+    req("POST", "/v1/player/stop", {}, token=token)
+    time.sleep(0.5)
+    st, d, raw = req("GET", "/v1/jobs", token=token)
+    check("file: private jobs absent from history", not {os.path.basename(p) for p in private + [link]} &
+          {j["label"] for j in d["jobs"]} and secret not in raw and
+          secret not in open(os.path.join(HOME, "history.json"), "rb").read())
+
     # --- --wait ends when the job is gone (history cleared while waiting)
     rc, out, err = cli("speak", "--wait", "hello there", timeout=15)
     check("speak --wait returns (job fails with no model)", True)

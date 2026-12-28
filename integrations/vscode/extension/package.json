@@ -1,0 +1,34 @@
+{
+  "name": "talk-to-me",
+  "displayName": "Talk to Me",
+  "description": "Read a saved local Markdown, text or .env file aloud on your Mac.",
+  "publisher": "talktome",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.75.0" },
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "talktome.readFile", "title": "Read File with Talk to Me" }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "talktome.readFile",
+          "when": "isMac && resourceScheme == file && !explorerResourceIsFolder && resourceFilename =~ /\\.(md|markdown|txt|text|env)$|^\\.env\\./i",
+          "group": "navigation@50"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "talktome.readFile",
+          "when": "isMac && resourceScheme == file && resourceFilename =~ /\\.(md|markdown|txt|text|env)$|^\\.env\\./i",
+          "group": "navigation@50"
+        }
+      ],
+      "commandPalette": [
+        { "command": "talktome.readFile", "when": "false" }
+      ]
+    }
+  }
+}

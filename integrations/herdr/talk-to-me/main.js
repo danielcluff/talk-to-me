@@ -8,7 +8,7 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, home, readTextFile, theme } from "herdr";
+import { agents, checking, closeOverlay, exec, home, layout, notify, props, readTextFile, run, shared, theme } from "herdr";
 
 const HOOKED = new Set(["claude-code", "codex", "opencode"]);
 const SUPPORT = "/Library/Application Support/TalkToMe";
@@ -19,13 +19,39 @@ const NAMES = {
   service: "Services", preview: "Preview", herdr: "herdr", mcp: "Agent",
 };
 
+// Workspace preferences can hide the Files button in the tab strip. Offer
+// the same toggle here without changing other layouts or panel preferences.
+function filesToggle(node) {
+  if (node?.id === "panel") {
+    const body = node.children?.find((child) => child.id === "panel-body");
+    if (!body?.children?.some((child) => child.id === "files" && child.content?.mod === "talk-to-me-files")) return;
+    return () => {
+      if (!node.hidden && body.active === "files") return run("layout.hide", { id: "panel" });
+      run("layout.select", { stack: "panel-body", child: "files" });
+      run("layout.show", { id: "panel" });
+    };
+  }
+  for (const child of node?.children ?? []) {
+    const toggle = filesToggle(child);
+    if (toggle) return toggle;
+  }
+}
+
 export default class TalkToMe extends View {
   init(_props, cx) {
+    const menu = props();
+    if (menu?.overlay && menu.readPath) {
+      this.menu = menu;
+      this.focus = cx.focus_handle();
+      this.focus.focus();
+      return;
+    }
     this.player = null;
     this.error = null;
     this.status = {}; // agent address -> last status
     this.base = null;
     this.token = null;
+    if (checking()) return;
     cx.spawn(async (cx) => {
       await this.connect();
       await this.poll();
@@ -38,6 +64,33 @@ export default class TalkToMe extends View {
         cx.notify();
       });
     });
+  }
+
+  fileMenu(t) {
+    const { readPath, overlay } = this.menu;
+    const read = (_e, cx) => {
+      if (this.busy) return;
+      this.busy = true;
+      cx.notify();
+      cx.spawn(async () => {
+        try {
+          const result = await exec("__TALKTOME__", ["--file", readPath]);
+          if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not read this file.");
+        } catch (error) {
+          notify({ title: "Talk to Me", body: String(error), level: "error" });
+        } finally {
+          closeOverlay(overlay);
+        }
+      });
+    };
+    return div().id("read-menu").w_full().p(5).bg(t.popover).track_focus(this.focus)
+      .on_key_down((e, cx) => {
+        if (e.key === "enter") read(e, cx);
+        if (e.key === "escape") closeOverlay(overlay);
+      })
+      .child(h_flex().id("read-file").h(31).px(8).items_center().rounded(7)
+        .cursor_pointer().hover((s) => s.bg(t.hover)).text_size(13).text_color(t.foreground)
+        .on_click(read).child(this.busy ? "Starting…" : "Read File with Talk to Me"));
   }
 
   async connect() {
@@ -92,8 +145,11 @@ export default class TalkToMe extends View {
 
   render(_cx) {
     const t = theme();
+    if (this.menu) return this.fileMenu(t);
     const p = this.player;
     const speaking = p && p.state !== "idle";
+    const panels = shared("workspace.panels");
+    const files = Array.isArray(panels) && !panels.includes("files") && filesToggle(layout());
     const label = !p
       ? `Talk to Me: ${this.error ?? "connecting…"}`
       : speaking
@@ -125,6 +181,7 @@ export default class TalkToMe extends View {
       .text_size(12)
       .child(div().text_color(speaking ? t.accent : t.dim).child("〰"))
       .child(div().flex_1().truncate().text_color(speaking ? t.foreground : t.muted).child(label))
+      .when(Boolean(files), (el) => el.child(button("files", "Files", files)))
       .when(Boolean(speaking), (el) =>
         el
           .child(button("toggle", p.state === "paused" ? "▶" : "⏸", () => this.api("POST", "/v1/player/toggle")))

@@ -1,5 +1,6 @@
 {
   "description": "Read the final reply of each turn aloud with Talk to Me",
+  "modules": ["./files.js"],
   "hooks": {
     "Stop": [
       {

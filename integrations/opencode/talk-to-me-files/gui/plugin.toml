@@ -1,0 +1,7 @@
+id = "talk-to-me-files"
+name = "Talk to Me"
+version = "1.0.0"
+contract = "1.23"
+description = "Right-click a local file in the Talk to Me panel to read it aloud."
+os = ["macos"]
+capabilities = ["process"]

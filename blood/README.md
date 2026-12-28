@@ -75,16 +75,17 @@ cd blood && blood test .
 - **Menu bar status item** (native `NSStatusItem`, `LSUIElement` app): the
   waveform icon, with the listening dot during the briefing answer window.
   The app launches tray-only: the main window is created hidden and not
-  rendered until `Settings…` is chosen; clicking the status item toggles the
-  Quick Panel (`NSMenu` is not attached). Closing the main window hides it
-  and keeps the app in the menu bar; Quit is in the Quick Panel and sidebar.
+  rendered until `Settings…` is chosen; clicking the status item opens a
+  native drop-down menu with live status, playback controls, read actions,
+  queue management, Settings… and Quit. Closing the main window hides it
+  and keeps the app in the menu bar; Quit is in the menu and sidebar.
   It stays an accessory app (no Dock icon or Cmd-Tab entry) while its windows
   are hidden, and appears in Dock and Cmd-Tab with the app icon while a window
   is open. Reopening the app while running (Dock/reopen event) shows the main
   window.
-- **Quick Panel** (`⌥⇧T`, status-item click, or sidebar button): a compact
-  Blood floating panel with playback, read selection/clipboard/file, briefing
-  controls, Settings… and Quit.
+- **Quick menu** (`⌥⇧T`, status-item click, or sidebar button): the same
+  native drop-down menu offers playback, read selection/clipboard/file,
+  briefing answer controls, queue management, Settings… and Quit.
 - **General**: continuous 0.5–2.0 speaking-speed slider, code block/table
   modes, end-of-document notice and threshold, idle unload, duplicate
   suppression, launch at login, and installing the `talktome` CLI into
@@ -120,7 +121,7 @@ cd blood && blood test .
 - **Shortcuts**: seven configurable global hotkeys registered with Carbon
   (`RegisterEventHotKey`) and persisted in `NSUserDefaults`: Read Selection
   (`⌥⇧R`), Pause (`⌥⇧P`), Stop (`⌥⇧X`), Skip (`⌥⇧N`), Read Clipboard (`⌥⇧C`),
-  Quick Panel (`⌥⇧T`), and Read Last Full Report (unset by default). Record
+  Quick menu (`⌥⇧T`), and Read Last Full Report (unset by default). Record
   uses a native key-capture window; Delete clears, Escape cancels, and Reset
   Defaults restores the defaults.
 - **Permissions**: live status and grant buttons for Accessibility, Finder
@@ -131,9 +132,9 @@ cd blood && blood test .
 
 - The menu bar item is a native `NSStatusItem`: the waveform animates while
   speaking and gets the cutaway listening dot during a briefing answer window.
-  Clicking it opens the Blood Quick Panel rather than a native `NSMenu`. Both
-  Swift and Blood are menu-bar-only (`LSUIElement`) and start with no window
-  rendered.
+  Clicking it opens a native drop-down menu like the Swift app, with live
+  playback state and queue entries. Both Swift and Blood are menu-bar-only
+  (`LSUIElement`) and start with no window rendered.
 - The Blood build ships as the normal **Talk to Me** app: `TalkToMe.app`,
   bundle ID `dev.talktome.app`, `TalkToMe` executable, and the standard
   "Talk to Me" Services names. It replaces the Swift build rather than

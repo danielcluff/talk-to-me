@@ -18,6 +18,8 @@ extern service Bridge {
     fn btm_activate_app() = "btm_activate_app"
     fn btm_status_init() -> i32 = "btm_status_init"
     fn btm_status_set(mode: i32, dim: i32) = "btm_status_set"
+    fn btm_status_menu_set(menu: [u8]) -> i32 = "btm_status_menu_set"
+    fn btm_status_menu_show() = "btm_status_menu_show"
     fn btm_app_binary_path(bundle_id: [u8], executable: [u8], mut out: [u8]) -> i64 = "btm_app_binary_path"
     fn btm_hotkeys_init() -> i32 = "btm_hotkeys_init"
     fn btm_hotkey_register(id: i32, keycode: u32, mods: u32) -> i32 = "btm_hotkey_register"
@@ -291,6 +293,7 @@ priv struct PlatformEvent {
     app: str = ""
     mode: str = ""
     text: str = ""
+    action: str = ""
     reason: str = ""
     yes: bool = false
     cancelled: bool = false
@@ -304,6 +307,29 @@ priv struct PlatformEvent {
     stderr: str = ""
     paths: Vec<str> = []
     files: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct StatusMenuLeaf {
+    label: str = ""
+    action: str = ""
+    id: u64 = 0
+    enabled: bool = true
+}
+
+@derive(std.Json)
+priv struct StatusMenuItem {
+    label: str = ""
+    action: str = ""
+    id: u64 = 0
+    enabled: bool = true
+    separator: bool = false
+    children: Vec<StatusMenuLeaf> = []
+}
+
+@derive(std.Json)
+priv struct StatusMenuModel {
+    items: Vec<StatusMenuItem> = []
 }
 
 @derive(std.Json)
@@ -609,6 +635,7 @@ priv struct State {
     open_source_voice: Option<u64> = .None
     panel_visible: bool = false
     window_visible: bool = false
+    menu_requested: bool = false
     quit_requested: bool = false
     cli_installed: bool = false
     cli_path: str = ""
@@ -1182,7 +1209,7 @@ fn hotkey_title(id: u32) -> str {
         3u32 => "Skip to the next item"
         4u32 => "Read clipboard"
         5u32 => "Read selection (also answers Yes to a briefing)"
-        6u32 => "Show / hide the quick panel"
+        6u32 => "Open the quick menu"
         _ => "Read last full report"
     }
 }
@@ -1971,6 +1998,89 @@ fn state_summary(s: State) -> str {
 
 fn player_active(s: State) -> bool {
     s.player.state == "playing" || s.player.state == "paused"
+}
+
+fn menu_status_text(s: State) -> str {
+    if s.awaiting_answer { return state_summary(s) }
+    if s.player.state == "playing" || s.player.state == "paused" {
+        let who = source_name(s.player.app)
+        let detail = if who.len() > 0u64 && s.player.label.len() > 0u64 {
+            "${who} · ${s.player.label}"
+        } else if who.len() > 0u64 {
+            who
+        } else {
+            s.player.label.clone()
+        }
+        let prefix = if s.player.state == "playing" { "Speaking" } else { "Paused" }
+        if s.player.count > 0u64 {
+            let next = s.player.index + 1u64
+            let shown = if next > s.player.count { s.player.count } else { next }
+            return "${prefix}: ${detail} (${shown}/${s.player.count})"
+        }
+        return "${prefix}: ${detail}"
+    }
+    state_summary(s)
+}
+
+fn build_status_menu(s: State) -> str {
+    let items: Vec<StatusMenuItem> = []
+    items.push(StatusMenuItem { label: menu_status_text(s), enabled: false })
+    if s.start_error.len() > 0u64 {
+        items.push(StatusMenuItem { label: s.start_error.clone(), enabled: false })
+    }
+    if s.notice.len() > 0u64 {
+        items.push(StatusMenuItem { label: s.notice.clone(), enabled: false })
+    }
+    if !has_installed_voice(s) {
+        for i in 0..s.models.len() {
+            let m = s.models[i]
+            if m.recommended && m.kind == "voice" {
+                items.push(StatusMenuItem {
+                    label: "Download ${m.name} (${model_size_mb(m.size)} MB)…"
+                    action: "settings_models"
+                })
+                break
+            }
+        }
+    }
+    if s.awaiting_answer {
+        items.push(StatusMenuItem { label: "Yes, Read It", action: "answer_yes" })
+        items.push(StatusMenuItem { label: "No", action: "answer_no" })
+    }
+    items.push(StatusMenuItem { separator: true })
+    let active = player_active(s)
+    let pause_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
+    items.push(StatusMenuItem { label: pause_label, action: "toggle", enabled: active })
+    items.push(StatusMenuItem { label: "Stop", action: "stop", enabled: active || s.player.queued > 0u64 })
+    items.push(StatusMenuItem { label: "Skip to Next Item", action: "skip", enabled: active })
+    items.push(StatusMenuItem { label: "Next Chunk", action: "next", enabled: active })
+    items.push(StatusMenuItem { separator: true })
+    items.push(StatusMenuItem { label: "Read Selection", action: "read_selection" })
+    items.push(StatusMenuItem { label: "Read Clipboard", action: "read_clipboard" })
+    items.push(StatusMenuItem { label: "Open File…", action: "open_file" })
+    if s.settings.briefing.enabled {
+        items.push(StatusMenuItem { label: "Read Last Full Report", action: "last_report" })
+    }
+    items.push(StatusMenuItem { separator: true })
+
+    let queued = s.jobs.filter { j => j.state == "queued" }
+    let children: Vec<StatusMenuLeaf> = []
+    if queued.len() == 0u64 {
+        children.push(StatusMenuLeaf { label: "Nothing queued", enabled: false })
+    } else {
+        for i in 0..queued.len() {
+            let j = queued[i]
+            let who = source_name(j.app)
+            let name = if who.len() > 0u64 { "✕  ${who}: ${j.preview}" } else { "✕  ${j.preview}" }
+            children.push(StatusMenuLeaf { label: name, action: "remove_job", id: j.id })
+        }
+    }
+    items.push(StatusMenuItem { label: "Queue (${queued.len()})", children: children })
+
+    items.push(StatusMenuItem { separator: true })
+    items.push(StatusMenuItem { label: "Settings…", action: "settings" })
+    items.push(StatusMenuItem { label: "Quit Talk to Me", action: "quit" })
+    std.json.encode(StatusMenuModel { items: items })
 }
 
 fn refresh_badge(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
@@ -2921,7 +3031,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.space()
             ui.kit.divider_h(mut v, "side_div", .Dark)
-            ui.kit.button(mut v, "side_quick", "Quick Panel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.QuickPanel)
+            ui.kit.button(mut v, "side_quick", "Menu", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.QuickPanel)
             ui.kit.button(mut v, "side_refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Refresh)
             ui.kit.button(mut v, "side_quit", "Quit Talk to Me", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Quit)
             if s.start_error.len() > 0u64 {
@@ -3043,9 +3153,33 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
         s.listening = false
     } else if ev.kind == "permissions_changed" {
         refresh_permissions(mut s)
+    } else if ev.kind == "status_action" {
+        if ev.action == "toggle" { s.pending = .Some(.Toggle) }
+        else if ev.action == "stop" { s.pending = .Some(.Stop) }
+        else if ev.action == "skip" { s.pending = .Some(.Skip) }
+        else if ev.action == "next" { s.pending = .Some(.Next) }
+        else if ev.action == "read_selection" { s.pending = .Some(.ReadSelection) }
+        else if ev.action == "read_clipboard" { s.pending = .Some(.ReadClipboard) }
+        else if ev.action == "open_file" { s.pending = .Some(.OpenFile) }
+        else if ev.action == "last_report" { s.pending = .Some(.LastReport) }
+        else if ev.action == "answer_yes" { s.pending = .Some(.Answer(true)) }
+        else if ev.action == "answer_no" { s.pending = .Some(.Answer(false)) }
+        else if ev.action == "remove_job" { s.pending = .Some(.RemoveJob(ev.id)) }
+        else if ev.action == "settings" {
+            s.panel_visible = false
+            s.window_visible = true
+            s.pending = .None
+        } else if ev.action == "settings_models" {
+            s.panel_visible = false
+            s.window_visible = true
+            s.page = .Models
+            s.pending = .Some(.PageEntered(.Models))
+        } else if ev.action == "quit" {
+            s.quit_requested = true
+            s.pending = .None
+        }
     } else if ev.kind == "status_click" {
-        s.panel_visible = !s.panel_visible
-        if s.panel_visible { Bridge.btm_activate_app() }
+        s.menu_requested = true
     } else if ev.kind == "hotkey" {
         let id = ev.id.to_u32()
         if id == 1u32 { s.pending = .Some(.Toggle) }
@@ -3053,10 +3187,8 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
         else if id == 3u32 { s.pending = .Some(.Skip) }
         else if id == 4u32 { s.pending = .Some(.ReadClipboard) }
         else if id == 5u32 { s.pending = .Some(.ReadSelection) }
-        else if id == 6u32 {
-            s.panel_visible = !s.panel_visible
-            if s.panel_visible { Bridge.btm_activate_app() }
-        } else if id == 7u32 { s.pending = .Some(.LastReport) }
+        else if id == 6u32 { s.menu_requested = true }
+        else if id == 7u32 { s.pending = .Some(.LastReport) }
     } else if ev.kind == "command_done" {
         handle_command_done(mut s, ev, mut buf)
     } else if ev.kind == "hotkey_recorded" {
@@ -3162,7 +3294,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .PermissionsRefresh => s.pending = .Some(.PermissionsRefresh)
         .PermissionAction(kind) => s.pending = .Some(.PermissionAction(kind))
         .LaunchAtLogin(v) => s.pending = .Some(.LaunchAtLogin(v))
-        .QuickPanel => { s.panel_visible = !s.panel_visible; s.pending = .None }
+        .QuickPanel => { s.menu_requested = true; s.pending = .None }
         .HidePanel => { s.panel_visible = false; s.pending = .None }
         .OpenSettings => { s.panel_visible = false; s.window_visible = true; s.pending = .None }
         .SpeedValue(v) => {
@@ -3248,6 +3380,7 @@ pub fn main() -> u8 {
         let event_cursor = talk_host.app_current_seq(state.host)
         let status_mode = -1i32
         let status_dim = -1i32
+        let status_menu_json = ""
         let open = true
 
         while open {
@@ -3311,6 +3444,17 @@ pub fn main() -> u8 {
                 status_mode = want_mode
                 status_dim = want_dim
                 Bridge.btm_status_set(status_mode, status_dim)
+            }
+
+            let menu_json = build_status_menu(state)
+            if menu_json != status_menu_json {
+                status_menu_json = menu_json.clone()
+                let menu_bytes: [u8] = menu_json
+                let _ = Bridge.btm_status_menu_set(menu_bytes)
+            }
+            if state.menu_requested {
+                state.menu_requested = false
+                Bridge.btm_status_menu_show()
             }
 
             let want_dock = state.window_visible || state.panel_visible

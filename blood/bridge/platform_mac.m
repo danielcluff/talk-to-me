@@ -193,6 +193,7 @@ void btm_activate_app(void) {
 
 @interface BtmStatusController : NSObject
 - (void)clicked:(id)sender;
+- (void)statusMenuAction:(id)sender;
 @end
 
 @implementation BtmStatusController
@@ -200,10 +201,17 @@ void btm_activate_app(void) {
     (void)sender;
     btm_emit(@{ @"kind": @"status_click" });
 }
+- (void)statusMenuAction:(NSMenuItem *)sender {
+    NSString *action = [sender.representedObject isKindOfClass:[NSString class]]
+        ? (NSString *)sender.representedObject : @"";
+    if (action.length == 0) return;
+    btm_emit(@{ @"kind": @"status_action", @"action": action, @"id": @(sender.tag) });
+}
 @end
 
 static NSStatusItem *g_status_item = nil;
 static BtmStatusController *g_status_controller = nil;
+static NSMenu *g_status_menu = nil;
 static NSImage *g_status_base = nil;
 static NSImage *g_status_listening = nil;
 enum { BTM_STATUS_FRAME_COUNT = 16 };
@@ -321,6 +329,10 @@ int32_t btm_status_init(void) {
     if (g_status_item) return 0;
     if (!NSApp) return -1;
     if (!g_status_controller) g_status_controller = [[BtmStatusController alloc] init];
+    if (!g_status_menu) {
+        g_status_menu = [[NSMenu alloc] initWithTitle:@""];
+        g_status_menu.autoenablesItems = NO;
+    }
     // New status items default to the far left, where macOS parks them under
     // the notch as soon as the orange microphone indicator appears. Seed a
     // right-side slot once; Command-drag still wins because existing values
@@ -335,9 +347,8 @@ int32_t btm_status_init(void) {
     NSStatusBarButton *button = g_status_item.button;
     if (!button) return -3;
     button.imagePosition = NSImageOnly;
-    button.target = g_status_controller;
-    button.action = @selector(clicked:);
     button.toolTip = @"Talk to Me";
+    g_status_item.menu = g_status_menu;
     g_status_mode = 2;
     g_status_dim = 0;
     btm_status_apply();
@@ -353,6 +364,68 @@ void btm_status_set(int32_t mode, int32_t dim) {
     g_status_mode = mode;
     g_status_dim = dim;
     btm_status_apply();
+}
+
+static void btm_status_menu_add_items(NSMenu *menu, NSArray *items) {
+    for (id entry in items) {
+        if (![entry isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *info = (NSDictionary *)entry;
+        NSNumber *separator = [info[@"separator"] isKindOfClass:[NSNumber class]] ? info[@"separator"] : nil;
+        if (separator && separator.boolValue) {
+            [menu addItem:[NSMenuItem separatorItem]];
+            continue;
+        }
+        NSString *label = [info[@"label"] isKindOfClass:[NSString class]] ? info[@"label"] : @"";
+        if (label.length == 0) continue;
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:nil keyEquivalent:@""];
+        NSNumber *ident = [info[@"id"] isKindOfClass:[NSNumber class]] ? info[@"id"] : nil;
+        item.tag = ident ? (NSInteger)ident.unsignedLongLongValue : 0;
+        NSNumber *enabled = [info[@"enabled"] isKindOfClass:[NSNumber class]] ? info[@"enabled"] : nil;
+        item.enabled = enabled ? enabled.boolValue : YES;
+        NSArray *children = [info[@"children"] isKindOfClass:[NSArray class]] ? info[@"children"] : @[];
+        if (children.count > 0) {
+            NSMenu *submenu = [[NSMenu alloc] initWithTitle:label];
+            submenu.autoenablesItems = NO;
+            btm_status_menu_add_items(submenu, children);
+            item.submenu = submenu;
+        } else {
+            NSString *action = [info[@"action"] isKindOfClass:[NSString class]] ? info[@"action"] : @"";
+            if (action.length > 0) {
+                item.target = g_status_controller;
+                item.action = @selector(statusMenuAction:);
+                item.representedObject = action;
+            }
+        }
+        [menu addItem:item];
+    }
+}
+
+int32_t btm_status_menu_set(const char *json, size_t len) {
+    if (!NSApp || !json || len == 0) return -1;
+    NSError *error = nil;
+    NSData *data = [NSData dataWithBytes:json length:len];
+    id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
+    if (![root isKindOfClass:[NSDictionary class]]) return -2;
+    NSArray *items = ((NSDictionary *)root)[@"items"];
+    if (![items isKindOfClass:[NSArray class]]) return -2;
+    if (!g_status_controller) g_status_controller = [[BtmStatusController alloc] init];
+    if (!g_status_menu) {
+        g_status_menu = [[NSMenu alloc] initWithTitle:@""];
+        g_status_menu.autoenablesItems = NO;
+    }
+    [g_status_menu removeAllItems];
+    btm_status_menu_add_items(g_status_menu, items);
+    if (g_status_item && g_status_item.menu != g_status_menu) g_status_item.menu = g_status_menu;
+    return 0;
+}
+
+void btm_status_menu_show(void) {
+    if (!NSApp || !g_status_item || !g_status_menu) return;
+    if (!g_status_item.button) return;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [g_status_item popUpStatusItemMenu:g_status_menu];
+#pragma clang diagnostic pop
 }
 
 int64_t btm_app_binary_path(const char *bundle_id, size_t bundle_id_len,

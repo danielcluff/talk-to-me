@@ -1,9 +1,166 @@
 /// Local recognizer loading and answer transcription (briefing yes/no by voice).
 namespace talk_host
 
-pub fn answer_from_audio(h: HostHandle, pcm: Vec<f32>, rate: u32) -> Result<HeardAnswerBody, str> {
-    let _ = h
-    let _ = pcm
-    let _ = rate
-    Result<HeardAnswerBody, str>.Err { error: "NoLocalRecognizer" }
+fn c_string_host(buf: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(buf.len)
+    let i: u64 = 0u64
+    while i < buf.len && buf[i] != 0u8 {
+        out.push_byte(buf[i])
+        i += 1u64
+    }
+    out.into_str() ?? ""
+}
+
+fn trim_answer_text(s: str) -> str {
+    let start = 0u64
+    let end = s.len
+    while start < end {
+        let b = s.byte(start)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { start += 1u64 } else { break }
+    }
+    while end > start {
+        let b = s.byte(end - 1u64)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { end -= 1u64 } else { break }
+    }
+    s[start..end].clone()
+}
+
+fn strip_asr_prefix(text: str) -> str {
+    let t = text
+    let found: Option<u64> = .None
+    let i: u64 = 0u64
+    let needle = "<asr_text>"
+    while i + needle.len <= t.len {
+        let sub = t[i..i + needle.len]
+        if sub == needle { found = .Some(i) }
+        i += 1u64
+    }
+    match found {
+        .Some(idx) => t[idx + needle.len..t.len].clone(),
+        .None => t.clone()
+    }
+}
+
+fn transcribe_with(handle: u64, samples: [f32], hint: str) -> Result<str, str> needs { EngineShim } {
+    let hb: [u8] = hint
+    let out = [0u8; 1024]
+    let err = [0u8; 256]
+    let n = EngineShim.btm_asr_transcribe(handle, samples, hb, mut out, mut err)
+    if n < 0i32 {
+        return .Err { error: "TranscriptionFailed".clone() }
+    }
+    let count: u64 = if n.to_u64() < 1024u64 { n.to_u64() } else { 1024u64 }
+    let raw = std.text.from_utf8_lossy(out[0..count])
+    let stripped = strip_asr_prefix(raw)
+    let trimmed = trim_answer_text(stripped)
+    .Ok { value: trimmed }
+}
+
+pub fn answer_from_audio(h: HostHandle, pcm: Vec<f32>, rate: u32) -> Result<HeardAnswerBody, str>
+    needs { std.sys.Fs, std.sys.Clock, EngineShim, HostBridge }
+{
+    if rate < 8000u32 || rate > 192000u32 {
+        return .Err { error: "BadSampleRate".clone() }
+    }
+    if pcm.len() == 0u64 {
+        return .Err { error: "NoAudio".clone() }
+    }
+    let sh = h.state_shared()
+    let settings = std.sync.Shared.with_mutex(sh) { mut st => talk_core.clone_settings(st.runtime.settings) }
+    std.sync.Shared.release_mutex(move sh)
+    let id = settings.briefing.recognizer.clone()
+    if id == "apple" {
+        return .Err { error: "NoLocalRecognizer".clone() }
+    }
+    let snap = snapshot_models(h)
+    let m = match find_model(snap.models, id) {
+        .Some(v) => v,
+        .None => return .Err { error: "UnknownRecognizer".clone() }
+    }
+    if !(m.kind is .Listening) {
+        return .Err { error: "NotARecognizer".clone() }
+    }
+    let lp = talk_core.local_paths(snap.models_root, m)
+    let mm_size: Option<u64> = match m.mmproj {
+        .Some(mm) => file_size(lp.mmproj),
+        .None => .None
+    }
+    if !talk_core.is_installed(m, file_size(lp.model), mm_size) {
+        return .Err { error: "RecognizerNotInstalled".clone() }
+    }
+
+    // hint = every expected word, comma separated
+    let hint_buf = std.bytes.Bytes.with_capacity(128u64)
+    for i in 0..settings.briefing.yes_words.len() {
+        if i > 0u64 { hint_buf.push_str(", ") }
+        hint_buf.push_str(settings.briefing.yes_words[i])
+    }
+    for i in 0..settings.briefing.no_words.len() {
+        if hint_buf.len() > 0u64 { hint_buf.push_str(", ") }
+        hint_buf.push_str(settings.briefing.no_words[i])
+    }
+    let hint = hint_buf.into_str() ?? ""
+
+    let ash = h.asr_shared()
+    let res: Result<str, str> = std.sync.Shared.with_mutex(ash) { mut a =>
+        let handle = if a.handle != 0u64 && a.id == id {
+            a.handle
+        } else {
+            let mb: [u8] = lp.model
+            let mmb: [u8] = lp.mmproj
+            let err = [0u8; 256]
+            let loaded = EngineShim.btm_asr_load(mb, mmb, 1i32, mut err)
+            if loaded == 0u64 {
+                return Result<str, str>.Err { error: "RecognizerLoadFailed".clone() }
+            }
+            if a.handle != 0u64 { EngineShim.btm_asr_free(a.handle) }
+            a.handle = loaded
+            a.id = id.clone()
+            loaded
+        }
+        let want_i = EngineShim.btm_asr_sample_rate(handle)
+        let want: u32 = if want_i > 0i32 { want_i.to_u32() } else { 0u32 }
+        if want != 0u32 && want != rate {
+            let resampled = talk_core.resample_pcm(pcm.view_of(), rate, want)
+            let samples: [f32] = resampled.view_of()
+            transcribe_with(handle, samples, hint)
+        } else {
+            let samples: [f32] = pcm.view_of()
+            transcribe_with(handle, samples, hint)
+        }
+    }
+    std.sync.Shared.release_mutex(move ash)
+    let transcript = match res {
+        .Ok(v) => v,
+        .Err(e) => return .Err { error: e }
+    }
+    let verdict = talk_core.match_answer(transcript, settings.briefing.yes_words.view_of(), settings.briefing.no_words.view_of())
+    let answer_text: Option<str> = match verdict {
+        .Some(true) => {
+            let (wall, mono) = host_clock_ms()
+            let sh2 = h.state_shared()
+            std.sync.Shared.with_mutex(sh2) { mut st =>
+                st.runtime.set_clock(wall, mono)
+                let _ = st.runtime.answer(true)
+            }
+            std.sync.Shared.release_mutex(move sh2)
+            h.notify_engine()
+            wake_ui()
+            .Some("yes".clone())
+        }
+        .Some(false) => {
+            let (wall, mono) = host_clock_ms()
+            let sh2 = h.state_shared()
+            std.sync.Shared.with_mutex(sh2) { mut st =>
+                st.runtime.set_clock(wall, mono)
+                let _ = st.runtime.answer(false)
+            }
+            std.sync.Shared.release_mutex(move sh2)
+            h.notify_engine()
+            wake_ui()
+            .Some("no".clone())
+        }
+        .None => .None
+    }
+    .Ok { value: HeardAnswerBody { transcript, answer: answer_text } }
 }

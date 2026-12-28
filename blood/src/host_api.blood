@@ -190,6 +190,10 @@ fn host_speak(h: HostHandle, req: talk_core.SpeakRequest) -> Option<talk_core.Sp
     }
     std.sync.Shared.release_mutex(move sh)
     h.notify_engine()
+    match res {
+        .Some(talk_core.SpeakResult.Summarizing) => h.notify_brief(),
+        _ => {}
+    }
     wake_ui()
     res
 }
@@ -221,7 +225,7 @@ pub fn sample_brief_text() -> str {
 }
 
 pub fn dispatch(h: HostHandle, req: ApiRequest) -> ApiResponse
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, EngineShim, HostBridge }
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, EngineShim, HostBridge }
 {
     let method = req.method
     let path = req.path
@@ -422,7 +426,7 @@ fn answer_result_name(r: talk_core.AnswerResult) -> str {
 }
 
 fn briefing_route(h: HostHandle, req: ApiRequest, action: str) -> ApiResponse
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, EngineShim, HostBridge }
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, EngineShim, HostBridge }
 {
     if req.method is .Get && action == "status" {
         let sh = h.state_shared()
@@ -690,7 +694,7 @@ fn patch_settings_route(h: HostHandle, body: str) -> ApiResponse needs { std.sys
 }
 
 fn model_route(h: HostHandle, req: ApiRequest, rest: str) -> ApiResponse
-    needs { std.sys.Fs, std.sys.Clock, HostBridge, std.sys.Random }
+    needs { std.sys.Fs, std.sys.Clock, HostBridge, std.sys.Random, std.sys.Threads, std.sys.Process }
 {
     let slash_opt: Option<u64> = try { .Some(std.text.find(rest, "/")?) } catch { std.NotFound { .. } => .None }
     let id = match slash_opt { .Some(i) => rest[0..i], .None => rest }
@@ -787,7 +791,7 @@ fn host_settings_clone(h: HostHandle) -> Option<talk_core.Settings> {
 }
 
 pub fn answer_audio_route(h: HostHandle, query: str, bytes: [u8]) -> ApiResponse
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, EngineShim, HostBridge }
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, EngineShim, HostBridge }
 {
     let rate_text = query_param(query, "rate") ?? "16000"
     let rate = match parse_u32(rate_text) {

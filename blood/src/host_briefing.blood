@@ -1,0 +1,486 @@
+/// Briefing worker: summarize agent replies/pages with Codex, Claude, OpenCode,
+/// Ollama or a local summary model, then hand the briefing back to the queue.
+namespace talk_host
+
+struct BriefArg {
+    host: HostHandle
+    wake: std.sync.Channel<u8>
+}
+
+@derive(std.Json)
+priv struct OllamaMessage { content: str = "" }
+
+@derive(std.Json)
+priv struct OllamaReply { message: OllamaMessage }
+
+struct ToolOutput { ok: bool, stdout: str }
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None }
+    match st_opt {
+        .Some(_) => true,
+        .None => false
+    }
+}
+
+fn find_tool(home: str, name: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let rels: [str; 5] = [".local/bin", ".opencode/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"]
+    for i in 0..rels.len {
+        let dir = talk_core.path_join(home, rels[i])
+        let p = talk_core.path_join(dir, name)
+        if path_exists(p) { return .Ok { value: p } }
+    }
+    let sys_dirs: [str; 4] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    for i in 0..sys_dirs.len {
+        let p = talk_core.path_join(sys_dirs[i], name)
+        if path_exists(p) { return .Ok { value: p } }
+    }
+    // login shell PATH fallback
+    let cmd = std.sys.command("/bin/zsh")
+    std.sys.arg(mut cmd, "-lc")
+    std.sys.arg(mut cmd, "command -v ${name}")
+    let out_opt: Option<std.sys.Output> = try { .Some(std.sys.Process.run_status(cmd)?) } catch { std.sys.IoError { .. } => .None }
+    let out = match out_opt {
+        .Some(v) => v,
+        .None => return .Err { error: "ToolNotFound".clone() }
+    }
+    let code_ok = match out.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false
+    }
+    if code_ok {
+        let found = out.stdout.trim()
+        if found.len > 0u64 && found.byte(0u64) == 47u8 && path_exists(found) {
+            return .Ok { value: found.clone() }
+        }
+    }
+    .Err { error: "ToolNotFound".clone() }
+}
+
+fn child_path(home: str) -> str {
+    let rels: [str; 5] = [".local/bin", ".opencode/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"]
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    for i in 0..rels.len {
+        if i > 0u64 { out.push_byte(58u8) }
+        out.push_str(talk_core.path_join(home, rels[i]))
+    }
+    out.push_str(":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+    out.into_str() ?? ""
+}
+
+fn run_tool(workdir: str, path_extra: str, extra_env: str, program: str, args: Vec<str>, prompt: Option<str>, timeout_seconds: u32) -> Result<ToolOutput, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let made = try { std.sys.Fs.make_dir_all(workdir)?; true } catch { std.sys.IoError { .. } => false }
+    if !made { return .Err { error: "ToolFailed".clone() } }
+    let script = std.bytes.Bytes.with_capacity(256u64 + extra_env.len)
+    script.push_str("export TALKTOME_SUPPRESS=1\nexport NO_COLOR=1\nexport TERM=dumb\nexport PATH=\"$$1:$$PATH\"\nshift\n")
+    if extra_env.len > 0u64 {
+        script.push_str(extra_env)
+        script.push_byte(10u8)
+    }
+    script.push_str("exec \"$$@\"\n")
+    let script_s = script.into_str() ?? ""
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script_s)
+    std.sys.arg(mut cmd, "talktome-brief")
+    std.sys.arg(mut cmd, path_extra)
+    std.sys.arg(mut cmd, program)
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
+    std.sys.in_dir(mut cmd, workdir)
+    let use_stdin = prompt is .Some
+    let opts = std.sys.SpawnOptions {
+        stdin: if use_stdin { std.sys.StdinMode.Pipe } else { std.sys.StdinMode.Null },
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+    let child_opt: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+    let child = match child_opt {
+        .Some(v) => v,
+        .None => return .Err { error: "ToolFailed".clone() }
+    }
+    match prompt {
+        .Some(p) => {
+            let pb: [u8] = p
+            let wrote_ok: bool = try { child.write_all(pb)?; true } catch { std.sys.IoError { .. } => false }
+            let _ = wrote_ok
+            child.close_stdin()
+        }
+        .None => {}
+    }
+    let clamped = talk_core.clamp_timeout(timeout_seconds)
+    let limit_ns = clamped.to_u64() * 1_000_000_000u64
+    let started = std.sys.Clock.now()
+    loop {
+        let waited_opt: Option<Option<std.sys.Exit>> = try {
+            .Some(child.wait_within(50_000_000u64)?)
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .TimedOut { .Some(.None) } else { .None }
+        }
+        match waited_opt {
+            .Some(.Some(_)) => {
+                let out_opt: Option<std.sys.Output> = try { .Some(child.close()?) } catch { std.sys.IoError { .. } => .None }
+                let out = match out_opt {
+                    .Some(v) => v,
+                    .None => return .Err { error: "ToolFailed".clone() }
+                }
+                let ok = match out.status {
+                    std.sys.Exit.Code { code } => code == 0u8,
+                    _ => false
+                }
+                return .Ok { value: ToolOutput { ok, stdout: out.stdout } }
+            }
+            .Some(.None) => {
+                let now = std.sys.Clock.now()
+                if now > started && now - started > limit_ns {
+                    child.abort()
+                    return .Err { error: "Timeout".clone() }
+                }
+                std.sys.Clock.sleep(std.time.millis(20))
+            }
+            .None => {
+                child.abort()
+                return .Err { error: "ToolFailed".clone() }
+            }
+        }
+    }
+}
+
+fn summarize_codex(workdir: str, path_extra: str, home: str, model: str, prompt: str, timeout_seconds: u32) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let tool = match find_tool(home, "codex") {
+        .Ok(v) => v,
+        .Err(e) => return .Err { error: e }
+    }
+    let out_file = talk_core.path_join(workdir, "codex-last-message.txt")
+    let _ = try { std.sys.Fs.remove(out_file)?; true } catch { std.sys.IoError { .. } => false }
+    let args = Vec.new<str>()
+    args.push("exec".clone())
+    args.push("--skip-git-repo-check".clone())
+    args.push("--ephemeral".clone())
+    args.push("-s".clone())
+    args.push("read-only".clone())
+    args.push("--color".clone())
+    args.push("never".clone())
+    if model.len > 0u64 {
+        args.push("-m".clone())
+        args.push(model.clone())
+    }
+    args.push("-o".clone())
+    args.push(out_file.clone())
+    args.push("-".clone())
+    match run_tool(workdir, path_extra, "", tool, args, .Some(prompt.clone()), timeout_seconds) {
+        .Ok(_) => {}
+        .Err(e) => return .Err { error: e }
+    }
+    let text_opt = read_bounded_text(out_file, 1u64 << 20u64)
+    match text_opt {
+        .Some(v) => .Ok { value: v },
+        .None => .Err { error: "ToolFailed".clone() }
+    }
+}
+
+fn read_bounded_text(path: str, max_bytes: u64) -> Option<str> needs { std.sys.Fs } {
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None }
+    let st = match st_opt {
+        .Some(v) => v,
+        .None => return .None
+    }
+    if st.len > max_bytes { return .None }
+    let got: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    got
+}
+
+fn summarize_claude(workdir: str, path_extra: str, home: str, model: str, prompt: str, timeout_seconds: u32) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let tool = match find_tool(home, "claude") {
+        .Ok(v) => v,
+        .Err(e) => return .Err { error: e }
+    }
+    let args = Vec.new<str>()
+    args.push("-p".clone())
+    args.push("--tools".clone())
+    args.push("".clone())
+    args.push("--no-session-persistence".clone())
+    args.push("--disable-slash-commands".clone())
+    if model.len > 0u64 {
+        args.push("--model".clone())
+        args.push(model.clone())
+    }
+    match run_tool(workdir, path_extra, "", tool, args, .Some(prompt.clone()), timeout_seconds) {
+        .Ok(v) => if v.ok { .Ok { value: v.stdout } } else { .Err { error: "ToolFailed".clone() } },
+        .Err(e) => .Err { error: e }
+    }
+}
+
+fn summarize_opencode(workdir: str, path_extra: str, home: str, model: str, prompt: str, timeout_seconds: u32) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let tool = match find_tool(home, "opencode") {
+        .Ok(v) => v,
+        .Err(e) => return .Err { error: e }
+    }
+    let args = Vec.new<str>()
+    args.push("run".clone())
+    args.push("--standalone".clone())
+    if model.len > 0u64 {
+        args.push("-m".clone())
+        args.push(model.clone())
+    }
+    args.push(prompt.clone())
+    let extra = std.bytes.Bytes.with_capacity(512u64)
+    extra.push_str("export OPENCODE_CONFIG_CONTENT='{\"permissions\":[{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"}],\"policies\":[{\"action\":\"tool.use\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"mcp.use\",\"resource\":\"*\",\"effect\":\"deny\"}],\"permission\":{\"*\":\"deny\"}}'\n")
+    extra.push_str("export OPENCODE_DISABLE_PROJECT_CONFIG=1\nexport OPENCODE_DISABLE_CLAUDE_CODE=1")
+    let env_lines = extra.into_str() ?? ""
+    match run_tool(workdir, path_extra, env_lines, tool, args, .None, timeout_seconds) {
+        .Ok(v) => if v.ok { .Ok { value: v.stdout } } else { .Err { error: "ToolFailed".clone() } },
+        .Err(e) => .Err { error: e }
+    }
+}
+
+fn summarize_ollama(workdir: str, path_extra: str, model: str, url: str, prompt: str, timeout_seconds: u32) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    if model.len == 0u64 { return .Err { error: "ModelRequired".clone() } }
+    if !talk_core.valid_ollama_url(url) { return .Err { error: "BadOllamaUrl".clone() } }
+    let payload = std.bytes.Bytes.with_capacity(prompt.len + 256u64)
+    payload.push_str("{\"model\":")
+    payload.push_str(std.json.encode<str>(model))
+    payload.push_str(",\"stream\":false,\"think\":false,\"messages\":[{\"role\":\"user\",\"content\":")
+    payload.push_str(std.json.encode<str>(prompt))
+    payload.push_str("}],\"options\":{\"temperature\":0.2}}")
+    let payload_s = payload.into_str() ?? ""
+    let trimmed_url = if std.text.ends_with(url, "/") { url[0..url.len - 1u64].clone() } else { url.clone() }
+    let endpoint = "${trimmed_url}/api/chat"
+    let max_time = "${talk_core.clamp_timeout(timeout_seconds).to_u64()}"
+    let args = Vec.new<str>()
+    args.push("-sS".clone())
+    args.push("--fail".clone())
+    args.push("--proto".clone())
+    args.push("=http,https".clone())
+    args.push("--max-time".clone())
+    args.push(max_time)
+    args.push("-H".clone())
+    args.push("content-type: application/json".clone())
+    args.push("--data-binary".clone())
+    args.push("@-".clone())
+    args.push(endpoint)
+    let res = match run_tool(workdir, path_extra, "", "/usr/bin/curl", args, .Some(payload_s), timeout_seconds + 2u32) {
+        .Ok(v) => v,
+        .Err(e) => return .Err { error: if e == "Timeout" { "Timeout".clone() } else { "OllamaFailed".clone() } }
+    }
+    if !res.ok { return .Err { error: "OllamaFailed".clone() } }
+    let decoded: Option<OllamaReply> = try { .Some(std.json.decode<OllamaReply>(res.stdout)?) } catch { std.json.Bad { .. } => .None }
+    match decoded {
+        .Some(v) => .Ok { value: v.message.content },
+        .None => .Err { error: "OllamaFailed".clone() }
+    }
+}
+
+fn summarize_local(h: HostHandle, id: str, subject: talk_core.Subject, text: str) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Clock, EngineShim, HostBridge }
+{
+    let snap = snapshot_models(h)
+    let m = match find_model(snap.models, id) {
+        .Some(v) => v,
+        .None => return .Err { error: "UnknownSummaryModel".clone() }
+    }
+    if !(m.kind is .Summary) { return .Err { error: "NotASummaryModel".clone() } }
+    let lp = talk_core.local_paths(snap.models_root, m)
+    let mm_size: Option<u64> = match m.mmproj {
+        .Some(mm) => file_size(lp.mmproj),
+        .None => .None
+    }
+    if !talk_core.is_installed(m, file_size(lp.model), mm_size) {
+        return .Err { error: "SummaryModelNotInstalled".clone() }
+    }
+    let sh = h.state_shared()
+    let have = std.sync.Shared.with_mutex(sh) { mut st =>
+        st.llm_handle != 0u64 && st.llm_id == id
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if !have {
+        let mb: [u8] = lp.model
+        let err = [0u8; 256]
+        let loaded = EngineShim.btm_llm_load(mb, 1i32, mut err)
+        if loaded == 0u64 { return .Err { error: "SummaryModelLoadFailed".clone() } }
+        let wall = now_wall_ms()
+        let sh2 = h.state_shared()
+        std.sync.Shared.with_mutex(sh2) { mut st =>
+            if st.llm_handle != 0u64 { EngineShim.btm_llm_free(st.llm_handle) }
+            st.llm_handle = loaded
+            st.llm_id = id.clone()
+            st.llm_last_ms = wall
+        }
+        std.sync.Shared.release_mutex(move sh2)
+    } else {
+        let wall = now_wall_ms()
+        let sh2 = h.state_shared()
+        std.sync.Shared.with_mutex(sh2) { mut st => st.llm_last_ms = wall }
+        std.sync.Shared.release_mutex(move sh2)
+    }
+    let sh3 = h.state_shared()
+    let handle = std.sync.Shared.with_mutex(sh3) { mut st => st.llm_handle }
+    std.sync.Shared.release_mutex(move sh3)
+    let trimmed = talk_core.utf8_prefix(text, 24_000u64)
+    let prompt = talk_core.build_prompt(subject, trimmed)
+    let pb: [u8] = prompt
+    let out = [0u8; 4096]
+    let err = [0u8; 256]
+    let max_tokens: i32 = if subject is .Article { 400i32 } else { 160i32 }
+    let n = EngineShim.btm_llm_generate(handle, pb, max_tokens, mut out, mut err)
+    if n < 0i32 { return .Err { error: "SummaryFailed".clone() } }
+    let count: u64 = if n.to_u64() < 4096u64 { n.to_u64() } else { 4096u64 }
+    let raw = std.text.from_utf8_lossy(out[0..count])
+    let cleaned = talk_core.clean_brief(raw)
+    if cleaned.len == 0u64 { return .Err { error: "EmptySummary".clone() } }
+    .Ok { value: cleaned }
+}
+
+fn unload_local_if_idle(h: HostHandle, idle_minutes: u32) needs { std.sys.Clock, EngineShim } {
+    let sh = h.state_shared()
+    let free_handle = std.sync.Shared.with_mutex(sh) { mut st =>
+        if st.llm_handle == 0u64 { 0u64 }
+        else {
+            let after = idle_minutes.to_i64() * 60_000i64
+            let wall = now_wall_ms()
+            if after > 0i64 && wall - st.llm_last_ms > after {
+                let hh = st.llm_handle
+                st.llm_handle = 0u64
+                st.llm_id = ""
+                hh
+            } else { 0u64 }
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if free_handle != 0u64 {
+        EngineShim.btm_llm_free(free_handle)
+    }
+}
+
+fn deliver_brief(h: HostHandle, move task: talk_core.BriefTask, summary: str, ok: bool) needs { std.sys.Clock, HostBridge } {
+    let (wall, mono) = host_clock_ms()
+    let box_id = std.hot.box_new<talk_core.BriefTask>(move task)
+    let sum_copy = summary.clone()
+    let sh = h.state_shared()
+    std.sync.Shared.with_mutex(sh) { mut st =>
+        st.runtime.set_clock(wall, mono)
+        let t = std.hot.box_into_inner<talk_core.BriefTask>(box_id)
+        st.runtime.finish_brief(t, sum_copy, ok)
+    }
+    std.sync.Shared.release_mutex(move sh)
+    h.notify_engine()
+    wake_ui()
+}
+
+fn run_brief_task(h: HostHandle, move task: talk_core.BriefTask)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, EngineShim, HostBridge }
+{
+    let settings_opt = host_settings_clone(h)
+    let settings = match settings_opt { .Some(v) => v, .None => talk_core.Settings {} }
+    let paths_opt = get_paths(h)
+    let root = match paths_opt { .Some(p) => p.root.clone(), .None => "/tmp/talktome".clone() }
+    let sh = h.state_shared()
+    let home = std.sync.Shared.with_mutex(sh) { mut st => st.home_dir.clone() }
+    std.sync.Shared.release_mutex(move sh)
+    let workdir = talk_core.path_join(root, "briefing")
+    let path_extra = child_path(home)
+    let backend = settings.briefing.backend
+    let model = settings.briefing.model.clone()
+    let url = settings.briefing.ollama_url.clone()
+    let timeout_seconds = settings.briefing.timeout_seconds
+    let subject = task.subject
+    let text = task.text.clone()
+    let res = match backend {
+        .Local => summarize_local(h, model, subject, text),
+        .Codex => summarize_codex(workdir, path_extra, home, model, talk_core.build_prompt(subject, text), timeout_seconds),
+        .Claude => summarize_claude(workdir, path_extra, home, model, talk_core.build_prompt(subject, text), timeout_seconds),
+        .Opencode => summarize_opencode(workdir, path_extra, home, model, talk_core.build_prompt(subject, text), timeout_seconds),
+        .Ollama => summarize_ollama(workdir, path_extra, model, url, talk_core.build_prompt(subject, text), timeout_seconds)
+    }
+    match res {
+        .Ok(summary) => deliver_brief(h, move task, summary, true),
+        .Err(_) => {
+            let fallback = talk_core.brief_fallback(task)
+            deliver_brief(h, move task, fallback, false)
+        }
+    }
+}
+
+pub fn start_brief(h: HostHandle) -> bool
+    needs { std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Process, EngineShim, HostBridge }
+{
+    let ch_opt = h.take_brief_channel()
+    let ch = match ch_opt { .Some(v) => v, .None => return false }
+    let opts = std.sys.Thread.Options { name: .Some("talk-brief"), stack_bytes: .None }
+    let spawned = std.sys.Thread.spawn(BriefArg { host: h, wake: move ch }, opts, { move a => briefing_worker_run(move a) })
+    match move spawned {
+        .Ok(th) => {
+            let hs = std.hot.box_take<HostShared>(h.box_id)
+            match move hs.brief_thread {
+                .Some(old) => { let _ = std.sys.Thread.join(move old) },
+                .None => {}
+            }
+            hs.brief_thread = .Some(move th)
+            std.hot.box_put<HostShared>(h.box_id, move hs)
+            true
+        }
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg: lost, error: _ } = move err
+            let BriefArg { host: _h, wake: lost_ch } = move lost
+            std.sync.Channel.close_drain(move lost_ch) { move _x => {} }
+            false
+        }
+    }
+}
+
+pub fn briefing_worker_run(move a: BriefArg)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, EngineShim, HostBridge }
+{
+    let h = a.host
+    let wake = move a.wake
+    loop {
+        let task_opt = {
+            let sh = h.state_shared()
+            let t = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.take_brief_task() }
+            std.sync.Shared.release_mutex(move sh)
+            t
+        }
+        match move task_opt {
+            .Some(task) => {
+                run_brief_task(h, move task)
+                continue
+            }
+            .None => {}
+        }
+        let idle_set_opt = host_settings_clone(h)
+        match idle_set_opt {
+            .Some(s) => unload_local_if_idle(h, s.idle_unload_minutes),
+            .None => {}
+        }
+        let r = std.sync.Channel.recv_timeout(wake, 30_000_000_000u64)
+        match r {
+            .Ok(_) => continue,
+            .Err(.Timeout) => continue,
+            .Err(.Closed) => break
+        }
+    }
+    let sh = h.state_shared()
+    let handle = std.sync.Shared.with_mutex(sh) { mut st =>
+        let hh = st.llm_handle
+        st.llm_handle = 0u64
+        st.llm_id = ""
+        hh
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if handle != 0u64 { EngineShim.btm_llm_free(handle) }
+    std.sync.Channel.close_drain(move wake) { move _x => {} }
+}

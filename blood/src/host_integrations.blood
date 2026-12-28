@@ -1,4 +1,5 @@
-/// Agent integrations (installers/hooks); the ChatGPT Open-in handler is ported first.
+/// Agent integrations: status and install/uninstall for ChatGPT, Claude Code,
+/// Codex, OpenCode and Herdr. Hook handling lives in host_hooks.blood.
 namespace talk_host
 
 priv const handler_start: str = "# Begin Talk to Me file handler\n[desktop.custom_file_handlers.talk-to-me]\n"
@@ -6,8 +7,14 @@ priv const handler_end: str = "# End Talk to Me file handler\n"
 
 pub enum HandlerError { Conflict }
 
-fn find_opt(s: str, needle: str) -> Option<u64> {
+pub fn find_opt(s: str, needle: str) -> Option<u64> {
     let out: Option<u64> = try { .Some(std.text.find(s, needle)?) } catch { std.NotFound { .. } => .None }
+    out
+}
+
+pub fn find_from(s: str, needle: str, from: u64) -> Option<u64> {
+    if from > s.len { return .None }
+    let out: Option<u64> = try { .Some(std.text.find_from(s, needle, from)?) } catch { std.NotFound { .. } => .None }
     out
 }
 
@@ -15,11 +22,35 @@ fn contains(s: str, needle: str) -> bool {
     find_opt(s, needle) is .Some
 }
 
+fn starts_with_at(s: str, prefix: str) -> bool {
+    s.len >= prefix.len && s[0..prefix.len] == prefix
+}
+
+fn ends_with(s: str, suffix: str) -> bool {
+    s.len >= suffix.len && s[s.len - suffix.len..s.len] == suffix
+}
+
+fn concat2(a: str, b: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(a.len + b.len)
+    out.push_str(a)
+    out.push_str(b)
+    out.into_str() ?? ""
+}
+
 fn concat3(a: str, b: str, c: str) -> str {
     let out = std.bytes.Bytes.with_capacity(a.len + b.len + c.len)
     out.push_str(a)
     out.push_str(b)
     out.push_str(c)
+    out.into_str() ?? ""
+}
+
+fn join_comma(items: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..items.len() {
+        if i > 0u64 { out.push_str(", ") }
+        out.push_str(items[i])
+    }
     out.into_str() ?? ""
 }
 
@@ -48,6 +79,20 @@ pub fn cli_path() -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     }
 }
 
+fn parent_dir(path: str) -> str {
+    let cut = 0u64
+    let found = false
+    for i in 0..path.len {
+        if path.byte(i) == 47u8 { cut = i; found = true }
+    }
+    if !found { ".".clone() } else if cut == 0u64 { "/".clone() } else { path[0..cut].clone() }
+}
+
+fn int_path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let e_opt: Option<bool> = try { .Some(std.sys.Fs.exists(path)?) } catch { std.sys.IoError { .. } => .None }
+    e_opt ?? false
+}
+
 pub fn source_dir() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     let exe = match (try std.sys.Process.self_path()) {
         .Ok(p) => p,
@@ -56,11 +101,19 @@ pub fn source_dir() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     let dir = parent_dir(exe)
     let c1 = talk_core.path_join(dir, "integrations")
     let c2 = talk_core.path_join(talk_core.path_join(talk_core.path_join(talk_core.path_join(dir, ".."), "share"), "talk-to-me"), "integrations")
-    let e1_opt: Option<bool> = try { .Some(std.sys.Fs.exists(c1)?) } catch { std.sys.IoError { .. } => .None }
-    if e1_opt ?? false { return .Some(c1) }
-    let e2_opt: Option<bool> = try { .Some(std.sys.Fs.exists(c2)?) } catch { std.sys.IoError { .. } => .None }
-    if e2_opt ?? false { return .Some(c2) }
+    if int_path_exists(c1) { return .Some(c1) }
+    if int_path_exists(c2) { return .Some(c2) }
     .None
+}
+
+fn codex_skills() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("CODEX_HOME") {
+        .Some(ch) => .Some(talk_core.path_join(ch, "skills")),
+        .None => match home_dir() {
+            .Some(h) => .Some(talk_core.path_join(talk_core.path_join(h, ".codex"), "skills")),
+            .None => .None
+        }
+    }
 }
 
 fn tokenize_key_parts(key: str) -> Vec<str> {
@@ -97,13 +150,13 @@ pub fn edit_file_handler(data: str, handler: Option<str>) -> Result<str, Handler
         let lines = std.text.split(inner, "\n")
         for k in 0..lines.len() {
             let trimmed = lines[k].trim_start()
-            if trimmed.len() > 0u64 && trimmed.byte(0u64) == 91u8 {
+            if trimmed.len > 0u64 && trimmed.byte(0u64) == 91u8 {
                 return .Err { error: .Conflict }
             }
         }
         let before = if handler is .None && i > 0u64 { i - 1u64 } else { i }
         let table = match handler { .Some(h) => h, .None => "" }
-        let after = data[j + handler_end.len..data.len()]
+        let after = data[j + handler_end.len..data.len]
         return .Ok { value: concat3(data[0..before], table, after) }
     }
     let table = match handler { .Some(h) => h, .None => return .Ok { value: data.clone() } }
@@ -139,24 +192,251 @@ pub fn edit_file_handler(data: str, handler: Option<str>) -> Result<str, Handler
     .Ok { value: concat3(data, "\n", table) }
 }
 
-fn parent_dir(path: str) -> str {
-    let cut = 0u64
-    for i in 0..path.len {
-        if path.byte(i) == 47u8 { cut = i }
+fn write_file(path: str, data: str, is_private: bool) -> bool needs { std.sys.Fs } {
+    let dir = parent_dir(path)
+    if dir != "." {
+        let made = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+        if !made { return false }
     }
-    if cut == 0u64 { ".".clone() } else { path[0..cut].clone() }
+    if is_private { return write_private_text(path, data) }
+    let bytes: [u8] = data
+    let ok = try { std.sys.Fs.write_atomic(path, bytes)?; true } catch { std.sys.IoError { .. } => false }
+    ok
 }
 
-fn file_exists(path: str) -> bool needs { std.sys.Fs } {
-    let e_opt: Option<bool> = try { .Some(std.sys.Fs.exists(path)?) } catch { std.sys.IoError { .. } => .None }
-    e_opt ?? false
+fn install_skill(skills_dir: str, app: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    let src_opt = source_dir()
+    let src = match src_opt { .Some(v) => v, .None => fail ClientError { msg: "integration files not found next to the executable" } }
+    let cli_opt = cli_path()
+    let cli = match cli_opt { .Some(v) => v, .None => fail ClientError { msg: "cannot find the talktome executable" } }
+    let path = talk_core.path_join(talk_core.path_join(talk_core.path_join(talk_core.path_join(src, "skills"), "talk-to-me"), "SKILL.md"), "")
+    let path2 = talk_core.path_join(talk_core.path_join(talk_core.path_join(src, "skills"), "talk-to-me"), "SKILL.md")
+    let data = read_text_file(path2) ?? fail ClientError { msg: "integration files not found next to the executable" }
+    let with_app = std.text.replace(data, "__APP__", app)
+    let with_cli = std.text.replace(with_app, "__TALKTOME__", cli)
+    let dst_dir = talk_core.path_join(skills_dir, "talk-to-me")
+    let dst = talk_core.path_join(dst_dir, "SKILL.md")
+    if !write_file(dst, with_cli, false) { fail ClientError { msg: "cannot write ${dst}" } }
+    true
 }
 
-pub fn install_chatgpt(install: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
-    let config = match codex_config() {
+fn remove_skill(skills_dir: str) needs { std.sys.Fs } {
+    let dir = talk_core.path_join(skills_dir, "talk-to-me")
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn copy_with_cli(src: str, dst: str, cli: str) -> bool needs { std.sys.Fs } {
+    let data_opt = read_text_file(src)
+    let data = match data_opt { .Some(v) => v, .None => return false }
+    let quoted = std.json.encode<str>(cli)
+    let step1 = std.text.replace(data, "\"__TALKTOME__\"", quoted)
+    let step2 = std.text.replace(step1, "\"command\": \"talktome\"", "\"command\": ${std.json.encode<str>(cli)}")
+    write_file(dst, step2, false)
+}
+
+fn int_run_tool(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
+    let out_opt: Option<std.sys.Output> = try { .Some(std.sys.Process.run_status(cmd)?) } catch { std.sys.IoError { .. } => .None }
+    let out = match out_opt {
         .Some(v) => v,
-        .None => fail ClientError { msg: "HOME is not set" }
+        .None => return false
     }
+    match out.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false
+    }
+}
+
+pub fn status(target: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let home_opt = home_dir()
+    let h = match home_opt { .Some(v) => v, .None => return false }
+    if target == "chatgpt" {
+        let cfg = match codex_config() { .Some(v) => v, .None => return false }
+        let data = read_text_file(cfg) ?? return false
+        return contains(data, handler_start) && contains(data, handler_end)
+    }
+    if target == "claude" {
+        let f = talk_core.path_join(talk_core.path_join(talk_core.path_join(talk_core.path_join(h, ".claude"), "plugins"), "installed_plugins.json"), "")
+        let f2 = talk_core.path_join(talk_core.path_join(talk_core.path_join(h, ".claude"), "plugins"), "installed_plugins.json")
+        let data = read_text_file(f2) ?? return false
+        return contains(data, "\"talk-to-me@talk-to-me\"")
+    }
+    if target == "codex" {
+        let cfg = match codex_config() { .Some(v) => v, .None => return false }
+        let data = read_text_file(cfg) ?? return false
+        let line_opt = codex_notify_line(data)
+        let line = match line_opt { .Some(v) => v, .None => return false }
+        if our_top_hook(line.text) { return true }
+        let items = toml_items(line.text)
+        return nested_hook_index(items) is .Some
+    }
+    if target == "opencode" {
+        return int_path_exists(talk_core.path_join(talk_core.path_join(talk_core.path_join(talk_core.path_join(h, ".config"), "opencode"), "plugins"), "talk-to-me.ts"))
+    }
+    if target == "herdr" {
+        let p = talk_core.path_join(talk_core.path_join(talk_core.path_join(talk_core.path_join(talk_core.path_join(h, ".config"), "herdr-app"), "mods"), "talk-to-me"), "main.js")
+        return int_path_exists(p)
+    }
+    false
+}
+
+pub fn present(target: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let home_opt = home_dir()
+    let h = match home_opt { .Some(v) => v, .None => return false }
+    if target == "chatgpt" {
+        if int_path_exists("/Applications/ChatGPT.app") || int_path_exists(talk_core.path_join(talk_core.path_join(h, "Applications"), "ChatGPT.app")) { return true }
+        let cfg = match codex_config() { .Some(v) => v, .None => return false }
+        return int_path_exists(cfg)
+    }
+    if target == "claude" { return int_path_exists(talk_core.path_join(h, ".claude")) }
+    if target == "codex" { return int_path_exists(talk_core.path_join(h, ".codex")) }
+    if target == "opencode" { return int_path_exists(talk_core.path_join(talk_core.path_join(h, ".config"), "opencode")) }
+    if target == "herdr" { return int_path_exists(talk_core.path_join(talk_core.path_join(h, ".config"), "herdr-app")) }
+    false
+}
+
+fn bool_str(v: bool) -> str { if v { "true" } else { "false" } }
+
+pub fn integrations_json() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    out.push_str("{\"chatgpt\":{\"installed\":${bool_str(status("chatgpt"))},\"present\":${bool_str(present("chatgpt"))}},\"claude\":{\"installed\":${bool_str(status("claude"))},\"present\":${bool_str(present("claude"))}},\"codex\":{\"installed\":${bool_str(status("codex"))},\"present\":${bool_str(present("codex"))}},\"opencode\":{\"installed\":${bool_str(status("opencode"))},\"present\":${bool_str(present("opencode"))}},\"herdr\":{\"installed\":${bool_str(status("herdr"))},\"present\":${bool_str(present("herdr"))}}}\n")
+    out.into_str() ?? ""
+}
+
+pub fn integrations_text() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let targets: [str; 5] = ["chatgpt", "claude", "codex", "opencode", "herdr"]
+    let out = std.bytes.Bytes.new()
+    for i in 0..targets.len {
+        let t = targets[i]
+        let state = if status(t) { "installed" } else if present(t) { "not installed" } else { "not found" }
+        out.push_str(t)
+        let pad = if t.len < 9u64 { 9u64 - t.len } else { 1u64 }
+        for _ in 0..pad { out.push_byte(32u8) }
+        out.push_str(state)
+        out.push_byte(10u8)
+    }
+    out.into_str() ?? ""
+}
+
+// ------------------------------------------------------------- codex notify
+
+pub struct NotifyLine { start: u64, end: u64, text: str }
+
+pub fn codex_notify_line(data: str) -> Option<NotifyLine> {
+    let pos = 0u64
+    while pos < data.len {
+        let nl_opt = find_from(data, "\n", pos)
+        let end = match nl_opt { .Some(i) => i, .None => data.len }
+        let line = data[pos..end]
+        let t = line.trim_start()
+        if t.len > 0u64 && t.byte(0u64) == 91u8 { return .None }
+        if starts_with_at(t, "notify") && contains(t, "=") {
+            let rest = t[6u64..t.len].trim_start()
+            if rest.len > 0u64 && rest.byte(0u64) == 61u8 {
+                let close_opt = array_end(data, pos)
+                match close_opt {
+                    .Some(close) => {
+                        let close_end_opt = find_from(data, "\n", close)
+                        let close_end = match close_end_opt { .Some(i) => i, .None => data.len }
+                        return .Some(NotifyLine { start: pos, end: close_end, text: data[pos..close_end].clone() })
+                    }
+                    .None => return .Some(NotifyLine { start: pos, end, text: line.clone() })
+                }
+            }
+        }
+        pos = end + 1u64
+    }
+    .None
+}
+
+fn array_end(data: str, from: u64) -> Option<u64> {
+    let open = match find_from(data, "[", from) { .Some(i) => i, .None => return .None }
+    let depth: i64 = 0i64
+    let i = open
+    while i < data.len {
+        let ch = data.byte(i)
+        if ch == 91u8 {
+            depth += 1i64
+        } else if ch == 93u8 {
+            depth -= 1i64
+            if depth == 0i64 { return .Some(i) }
+        } else if ch == 35u8 {
+            match find_from(data, "\n", i) { .Some(nl) => { i = nl; continue }, .None => return .None }
+        } else if ch == 34u8 || ch == 39u8 {
+            let q = ch
+            i += 1u64
+            while i < data.len && data.byte(i) != q {
+                if q == 34u8 && data.byte(i) == 92u8 { i += 1u64 }
+                i += 1u64
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn toml_items(line: str) -> Vec<str> {
+    let items = Vec.new<str>()
+    let open = match find_opt(line, "[") { .Some(i) => i, .None => return items }
+    let i = open + 1u64
+    while i < line.len {
+        let q = line.byte(i)
+        if q == 35u8 {
+            match find_from(line, "\n", i) { .Some(nl) => { i = nl + 1u64; continue }, .None => break }
+        }
+        if q == 93u8 { break }
+        if q != 34u8 && q != 39u8 { i += 1u64; continue }
+        let j = i + 1u64
+        while j < line.len && line.byte(j) != q {
+            if q == 34u8 && line.byte(j) == 92u8 { j += 1u64 }
+            j += 1u64
+        }
+        let end = if j < line.len { j + 1u64 } else { line.len }
+        items.push(line[i..end].clone())
+        i = j + 1u64
+    }
+    items
+}
+
+fn our_top_hook(line: str) -> bool {
+    let open = match find_opt(line, "[") { .Some(i) => i, .None => return false }
+    let hook_at = match find_opt(line, "\"hook\", \"codex\"") { .Some(i) => i, .None => return false }
+    let first_comma = match find_from(line, ",", open) { .Some(i) => i, .None => return false }
+    hook_at > first_comma && hook_at - first_comma <= 2u64
+}
+
+fn nested_hook_index(items: Vec<str>) -> Option<u64> {
+    for k in 0..items.len() {
+        let it = items[k]
+        if it != "\"--previous-notify\"" || k + 1u64 >= items.len() { continue }
+        let v = items[k + 1u64]
+        if contains(v, "talktome") && contains(v, "hook") && contains(v, "codex") {
+            return .Some(k)
+        }
+    }
+    .None
+}
+
+fn without_pair(items: Vec<str>, at: Option<u64>) -> Vec<str> {
+    let out = Vec.new<str>()
+    match at {
+        .None => {
+            for i in 0..items.len() { out.push(items[i].clone()) }
+        }
+        .Some(k) => {
+            for i in 0..items.len() {
+                if i < k || i >= k + 2u64 { out.push(items[i].clone()) }
+            }
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------- installers
+
+pub fn install_chatgpt_impl(install: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    let config = match codex_config() { .Some(v) => v, .None => fail ClientError { msg: "HOME is not set" } }
     let resolved_opt: Option<str> = try { .Some(std.sys.Fs.resolve(config)?) } catch { std.sys.IoError { .. } => .None }
     let path = match resolved_opt { .Some(p) => p, .None => config.clone() }
     let data = read_text_file(path) ?? ""
@@ -181,22 +461,185 @@ pub fn install_chatgpt(install: bool) -> str needs { std.sys.Fs, std.sys.Env, st
     } else {
         .None
     }
-    let edited_res = edit_file_handler(data, table)
-    let edited = match edited_res {
+    let edited = match edit_file_handler(data, table) {
         .Ok(v) => v,
         .Err(_) => fail ClientError { msg: "ChatGPT: conflicting file handler in ${path}. No changes made." }
     }
     if edited != data {
         if data.len > 0u64 {
             let backup = "${path}.talktome-files-backup"
-            if !file_exists(backup) {
-                let _ = write_private_text(backup, data)
-            }
+            if !int_path_exists(backup) { let _ = write_private_text(backup, data) }
         }
-        let parent = parent_dir(path)
-        let made = try { std.sys.Fs.make_dir_all(parent)?; true } catch { std.sys.IoError { .. } => false }
-        if !made { fail ClientError { msg: "cannot create ${parent}" } }
         if !write_private_text(path, edited) { fail ClientError { msg: "cannot write ${path}" } }
     }
     if install { "ChatGPT: added Talk to Me in Open in. Restart ChatGPT to apply." } else { "ChatGPT: removed Talk to Me in Open in. Restart ChatGPT to apply." }
+}
+
+pub fn install_claude(install: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    let home = match home_dir() { .Some(v) => v, .None => fail ClientError { msg: "HOME is not set" } }
+    let linked = talk_core.path_join(talk_core.path_join(talk_core.path_join(home, ".local"), "bin"), "claude")
+    let agent = if int_path_exists(linked) { linked } else { "claude".clone() }
+    if !install {
+        let a1 = Vec.new<str>()
+        a1.push("plugin".clone()); a1.push("uninstall".clone()); a1.push("talk-to-me@talk-to-me".clone())
+        let _ = int_run_tool(agent.clone(), a1)
+        let a2 = Vec.new<str>()
+        a2.push("plugin".clone()); a2.push("marketplace".clone()); a2.push("remove".clone()); a2.push("talk-to-me".clone())
+        let _ = int_run_tool(agent, a2)
+        return "Claude Code: plugin removed".clone()
+    }
+    let src = match source_dir() { .Some(v) => v, .None => fail ClientError { msg: "integration files not found next to the executable" } }
+    let root = match get_paths_for_install() { .Some(v) => v, .None => fail ClientError { msg: "cannot resolve Talk to Me data folder" } }
+    let dst = talk_core.path_join(root, "integrations")
+    let cli = match cli_path() { .Some(v) => v, .None => fail ClientError { msg: "cannot find the talktome executable" } }
+    let files: [str; 4] = [".claude-plugin/marketplace.json", "claude-code/.claude-plugin/plugin.json", "claude-code/hooks/hooks.json", "claude-code/hooks/files.js"]
+    for i in 0..files.len {
+        let s = talk_core.path_join(src, files[i])
+        let d = talk_core.path_join(dst, files[i])
+        if !copy_with_cli(s, d, cli) { fail ClientError { msg: "cannot copy integration files" } }
+    }
+    let old_mcp = talk_core.path_join(talk_core.path_join(dst, "claude-code"), ".mcp.json")
+    let _ = try { std.sys.Fs.remove(old_mcp)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = install_skill(talk_core.path_join(talk_core.path_join(dst, "claude-code"), "skills"), "claude-code")?
+    if status("claude") {
+        let a = Vec.new<str>()
+        a.push("plugin".clone()); a.push("update".clone()); a.push("talk-to-me@talk-to-me".clone())
+        if !int_run_tool(agent, a) { fail ClientError { msg: "claude plugin update failed" } }
+    } else {
+        let a = Vec.new<str>()
+        a.push("plugin".clone()); a.push("marketplace".clone()); a.push("add".clone()); a.push(dst.clone())
+        if !int_run_tool(agent.clone(), a) { fail ClientError { msg: "claude plugin marketplace add failed (is the claude CLI on PATH?)" } }
+        let b = Vec.new<str>()
+        b.push("plugin".clone()); b.push("install".clone()); b.push("talk-to-me@talk-to-me".clone())
+        if !int_run_tool(agent, b) { fail ClientError { msg: "claude plugin install failed" } }
+    }
+    "Claude Code: plugin installed. Restart open Claude Code sessions to load it.".clone()
+}
+
+fn get_paths_for_install() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("TALKTOME_HOME") {
+        .Some(v) => .Some(v),
+        .None => match home_dir() {
+            .Some(h) => .Some(talk_core.path_join(talk_core.path_join(talk_core.path_join(h, "Library"), "Application Support"), "TalkToMe")),
+            .None => .None
+        }
+    }
+}
+
+pub fn install_codex(install: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    let path = match codex_config() { .Some(v) => v, .None => fail ClientError { msg: "HOME is not set" } }
+    let data = read_text_file(path) ?? ""
+    let cli = match cli_path() { .Some(v) => v, .None => fail ClientError { msg: "cannot find the talktome executable" } }
+    let cli_json = std.json.encode<str>(cli)
+    let line_opt = codex_notify_line(data)
+    let has_line = line_opt is .Some
+    let line = match line_opt { .Some(v) => NotifyLine { start: v.start, end: v.end, text: v.text.clone() }, .None => NotifyLine { start: 0u64, end: 0u64, text: "".clone() } }
+    let ours = if has_line { our_top_hook(line.text) } else { false }
+    let items = if has_line { toml_items(line.text) } else { Vec.new<str>() }
+    let nested = nested_hook_index(items)
+    let skills = match codex_skills() { .Some(v) => v, .None => fail ClientError { msg: "HOME is not set" } }
+    if install {
+        let _ = install_skill(skills, "codex")?
+    } else {
+        remove_skill(skills)
+    }
+    let has_new = false
+    let new_line = ""
+    if install {
+        if ours && nested is .Some {
+            let rest = without_pair(items, nested)
+            new_line = "notify = [${join_comma(rest)}]"
+            has_new = true
+        } else if ours || nested is .Some {
+            return "Codex: already installed".clone()
+        } else if has_line {
+            let rest = Vec.new<str>()
+            for i in 0..items.len() { rest.push(items[i].clone()) }
+            new_line = "notify = [${cli_json}, \"hook\", \"codex\", \"--chain\", ${join_comma(rest)}]"
+            has_new = true
+        } else {
+            new_line = "notify = [${cli_json}, \"hook\", \"codex\"]"
+            has_new = true
+        }
+    } else {
+        if !has_line || (!ours && nested is .None) {
+            return "Codex: not installed".clone()
+        }
+        let rest = without_pair(items, nested)
+        if !ours {
+            new_line = "notify = [${join_comma(rest)}]"
+            has_new = true
+        } else {
+            for k in 0..rest.len() {
+                if rest[k] == "\"--chain\"" {
+                    let tail = Vec.new<str>()
+                    for j in k + 1u64..rest.len() { tail.push(rest[j].clone()) }
+                    new_line = "notify = [${join_comma(tail)}]"
+                    has_new = true
+                    break
+                }
+            }
+        }
+    }
+    if data.len > 0u64 {
+        let backup = "${path}.talktome-backup"
+        if !int_path_exists(backup) { let _ = write_file(backup, data, false) }
+    }
+    let out = std.bytes.Bytes.with_capacity(data.len + new_line.len + 32u64)
+    if has_line {
+        out.push_str(data[0..line.start])
+        if has_new { out.push_str(new_line) }
+        let after = if !has_new && line.end < data.len { line.end + 1u64 } else { line.end }
+        if after <= data.len { out.push_str(data[after..data.len]) }
+    } else {
+        out.push_str(new_line)
+        out.push_byte(10u8)
+        out.push_str(data)
+    }
+    let written = out.into_str() ?? ""
+    if !write_file(path, written, false) { fail ClientError { msg: "cannot write ${path}" } }
+    if install { "Codex: installed (${path})" } else { "Codex: removed (${path})" }
+}
+
+pub fn install_opencode(install: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    let home = match home_dir() { .Some(v) => v, .None => fail ClientError { msg: "HOME is not set" } }
+    let oc = talk_core.path_join(talk_core.path_join(home, ".config"), "opencode")
+    let plugins = talk_core.path_join(oc, "plugins")
+    let dst = talk_core.path_join(plugins, "talk-to-me.ts")
+    let panel = talk_core.path_join(plugins, "talk-to-me-files")
+    let skills = talk_core.path_join(oc, "skills")
+    if !install {
+        let _ = try { std.sys.Fs.remove(dst)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = remove_model_dir_quiet(panel)
+        remove_skill(skills)
+        return "OpenCode: plugin removed".clone()
+    }
+    let src_base = match source_dir() { .Some(v) => v, .None => fail ClientError { msg: "integration files not found next to the executable" } }
+    let src = talk_core.path_join(src_base, "opencode")
+    let cli = match cli_path() { .Some(v) => v, .None => fail ClientError { msg: "cannot find the talktome executable" } }
+    if !copy_with_cli(talk_core.path_join(src, "talk-to-me.ts"), dst, cli) { fail ClientError { msg: "cannot copy OpenCode plugin" } }
+    let panel_files: [str; 3] = ["gui/init.js", "gui/plugin.toml", "package.json"]
+    for i in 0..panel_files.len {
+        let s = talk_core.path_join(talk_core.path_join(src, "talk-to-me-files"), panel_files[i])
+        let d = talk_core.path_join(panel, panel_files[i])
+        if !copy_with_cli(s, d, cli) { fail ClientError { msg: "cannot copy OpenCode panel files" } }
+    }
+    let _ = install_skill(skills, "opencode")?
+    "OpenCode: plugin installed (${dst}). Restart OpenCode to load it.".clone()
+}
+
+fn remove_model_dir_quiet(path: str) -> bool needs { std.sys.Fs } {
+    let r = try { std.sys.Fs.remove_tree(path)?; true } catch { std.sys.IoError { .. } => false }
+    r
+}
+
+pub fn install_target(target: str, install: bool) -> Result<str, ClientError>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError }
+{
+    if target == "chatgpt" { return .Ok { value: install_chatgpt_impl(install)? } }
+    if target == "claude" { return .Ok { value: install_claude(install)? } }
+    if target == "codex" { return .Ok { value: install_codex(install)? } }
+    if target == "opencode" { return .Ok { value: install_opencode(install)? } }
+    if target == "herdr" { return .Err { error: ClientError { msg: "herdr install is not ported yet" } } }
+    .Err { error: ClientError { msg: "unknown target ${target}" } }
 }

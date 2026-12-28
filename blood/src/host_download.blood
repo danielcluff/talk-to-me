@@ -1,11 +1,260 @@
-/// Model download worker (curl + SHA-256 verification + partial cleanup).
+/// Model download worker: curl transfer with resume, SHA-256 verification,
+/// progress/cancel state and partial cleanup. State lives in HostState; the
+/// worker thread blocks on curl while polling the .part size.
 namespace talk_host
 
 @derive(Copy, Eq)
-pub enum StartDownloadResult { Ok, UnknownModel, InProgress }
+pub enum StartDownloadResult { Ok, UnknownModel, InProgress, SpawnFailed }
 
-pub fn start_download(h: HostHandle, id: str) -> StartDownloadResult {
-    let _ = h
-    let _ = id
-    .InProgress
+struct DownloadArg {
+    host: HostHandle
+    id: str
+}
+
+fn set_download_progress(h: HostHandle, done: u64) {
+    let sh = h.state_shared()
+    std.sync.Shared.with_mutex(sh) { mut st => st.download_done = done }
+    std.sync.Shared.release_mutex(move sh)
+}
+
+fn download_cancelled(h: HostHandle) -> bool {
+    let sh = h.state_shared()
+    let c = std.sync.Shared.with_mutex(sh) { mut st => st.download_cancel }
+    std.sync.Shared.release_mutex(move sh)
+    c
+}
+
+fn fail_download(h: HostHandle, msg: str) needs { HostBridge } {
+    let sh = h.state_shared()
+    std.sync.Shared.with_mutex(sh) { mut st =>
+        st.download_error = msg.clone()
+        st.runtime.reset_load_failure()
+    }
+    std.sync.Shared.release_mutex(move sh)
+    h.notify_engine()
+    wake_ui()
+}
+
+fn finish_download(h: HostHandle) needs { HostBridge } {
+    let sh = h.state_shared()
+    std.sync.Shared.with_mutex(sh) { mut st =>
+        st.download_active = false
+        st.download_cancel = false
+        st.runtime.reset_load_failure()
+    }
+    std.sync.Shared.release_mutex(move sh)
+    h.notify_engine()
+    wake_ui()
+}
+
+pub fn start_download(h: HostHandle, id: str) -> StartDownloadResult
+    needs { std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Process, HostBridge }
+{
+    let snap = snapshot_models(h)
+    let m = match find_model(snap.models, id) {
+        .Some(v) => v,
+        .None => return .UnknownModel
+    }
+    let sh = h.state_shared()
+    let busy = std.sync.Shared.with_mutex(sh) { mut st =>
+        if st.download_active { return true }
+        st.download_model = m.id.clone()
+        st.download_done = 0u64
+        st.download_total = talk_core.model_total_size(m)
+        st.download_active = true
+        st.download_cancel = false
+        st.download_error = ""
+        false
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if busy { return .InProgress }
+    // Join the previous finished worker before starting another.
+    match h.take_download_thread() {
+        .Some(old) => { let _ = std.sys.Thread.join(move old) },
+        .None => {}
+    }
+    let arg = DownloadArg { host: h, id: m.id.clone() }
+    let opts = std.sys.Thread.Options { name: .Some("talk-download"), stack_bytes: .None }
+    let spawned = std.sys.Thread.spawn(move arg, opts, { move a => download_worker_run(move a) })
+    match move spawned {
+        .Ok(th) => {
+            h.put_download_thread(move th)
+            .Ok
+        }
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg: lost, error: _ } = move err
+            let DownloadArg { host: _lh, id: _lid } = move lost
+            let sh2 = h.state_shared()
+            std.sync.Shared.with_mutex(sh2) { mut st =>
+                st.download_active = false
+                st.download_error = "SpawnFailed".clone()
+            }
+            std.sync.Shared.release_mutex(move sh2)
+            wake_ui()
+            .SpawnFailed
+        }
+    }
+}
+
+fn sha256_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path, std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
+    let fd = match fd_opt {
+        .Some(v) => v,
+        .None => return .None
+    }
+    let h = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.with_capacity(65536u64)
+    let ok = true
+    loop {
+        std.bytes.Bytes.clear(mut chunk)
+        let n_opt: Option<u64> = try { .Some(std.sys.Fs.read_some(fd, mut chunk)?) } catch { std.sys.IoError { .. } => .None }
+        let n = match n_opt {
+            .Some(v) => v,
+            .None => { ok = false; break }
+        }
+        if n == 0u64 { break }
+        let data: [u8] = chunk.view_of()
+        h.update(data)
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if !ok { return .None }
+    let digest = h.finish()
+    .Some(talk_core.bytes_to_hex(digest))
+}
+
+enum CurlOutcome { Ok, Failed, Cancelled }
+
+fn run_curl(h: HostHandle, part: str, url: str, base: u64) -> CurlOutcome
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    let cmd = std.sys.command("/usr/bin/curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "--retry")
+    std.sys.arg(mut cmd, "3")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, "-")
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, part.clone())
+    std.sys.arg(mut cmd, url.clone())
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+    let child_opt: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+    let child = match child_opt {
+        .Some(v) => v,
+        .None => return .Failed
+    }
+    loop {
+        match file_size(part) {
+            .Some(sz) => set_download_progress(h, base + sz),
+            .None => {}
+        }
+        if download_cancelled(h) {
+            child.abort()
+            return .Cancelled
+        }
+        let waited: Option<Option<std.sys.Exit>> = try { .Some(child.try_wait()?) } catch { std.sys.IoError { .. } => .None }
+        let exit_opt = match waited {
+            .Some(v) => v,
+            .None => {
+                child.abort()
+                return .Failed
+            }
+        }
+        match exit_opt {
+            .Some(_) => {
+                let final_opt: Option<std.sys.Exit> = try { .Some(child.close_exit()?) } catch { std.sys.IoError { .. } => .None }
+                let ex = match final_opt {
+                    .Some(v) => v,
+                    .None => return .Failed
+                }
+                match ex {
+                    .Code { code } => if code == 0u8 { return .Ok } else { return .Failed },
+                    _ => return .Failed
+                }
+            }
+            .None => std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+}
+
+fn download_one(h: HostHandle, m: talk_core.Model, f: talk_core.ModelFile, path: str, base: u64, models_done: bool) -> Option<u64>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, HostBridge }
+{
+    let _ = models_done
+    match file_size(path) {
+        .Some(sz) => if sz == f.size { return .Some(base + f.size) },
+        .None => {}
+    }
+    let part = talk_core.part_path(path)
+    let url = talk_core.download_url(m, f)
+    match run_curl(h, part, url, base) {
+        .Ok => {}
+        .Cancelled => { fail_download(h, "Cancelled"); return .None }
+        .Failed => { fail_download(h, "CurlFailed"); return .None }
+    }
+    match sha256_file(part) {
+        .Some(hex) => {
+            if hex != f.sha256 {
+                let _ = try { std.sys.Fs.remove(part)?; true } catch { std.sys.IoError { .. } => false }
+                fail_download(h, "HashMismatch")
+                return .None
+            }
+        }
+        .None => {
+            fail_download(h, "CurlFailed")
+            return .None
+        }
+    }
+    let renamed = try { std.sys.Fs.rename(part, path)?; true } catch { std.sys.IoError { .. } => false }
+    if !renamed {
+        fail_download(h, "CurlFailed")
+        return .None
+    }
+    .Some(base + f.size)
+}
+
+pub fn download_worker_run(move a: DownloadArg)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, HostBridge }
+{
+    let h = a.host
+    let id = a.id
+    let snap = snapshot_models(h)
+    let m = match find_model(snap.models, id) {
+        .Some(v) => v,
+        .None => {
+            fail_download(h, "UnknownModel")
+            finish_download(h)
+            return
+        }
+    }
+    let lp = talk_core.local_paths(snap.models_root, m)
+    let made = try { std.sys.Fs.make_dir_all(lp.dir)?; true } catch { std.sys.IoError { .. } => false }
+    if !made {
+        fail_download(h, "CurlFailed")
+        finish_download(h)
+        return
+    }
+    let total = talk_core.model_total_size(m)
+    let sh = h.state_shared()
+    std.sync.Shared.with_mutex(sh) { mut st => st.download_total = total }
+    std.sync.Shared.release_mutex(move sh)
+    let base: u64 = 0u64
+    match download_one(h, m, m.model, lp.model, base, true) {
+        .Some(v) => { base = v }
+        .None => { finish_download(h); return }
+    }
+    match m.mmproj {
+        .Some(mm) => match download_one(h, m, mm, lp.mmproj, base, false) {
+            .Some(v) => { base = v }
+            .None => { finish_download(h); return }
+        },
+        .None => {}
+    }
+    set_download_progress(h, base)
+    finish_download(h)
 }

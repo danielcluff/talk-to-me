@@ -43,7 +43,7 @@ pub fn port_in_use(port: u16) -> bool needs { std.sys.Net } {
 
 /// Bind the API port and start the accept thread. Returns false if the port cannot bind.
 pub fn start_server(h: HostHandle, port: u16) -> bool
-    needs { std.sys.Net, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+    needs { std.sys.Net, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Process, EngineShim, HostBridge, std.os.Libc }
 {
     let addr = std.sys.SocketAddr.localhost(port)
     let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 64i32 }
@@ -78,7 +78,7 @@ pub fn start_server(h: HostHandle, port: u16) -> bool
 }
 
 fn accept_loop(move arg: ServerArg)
-    needs { std.sys.Net, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+    needs { std.sys.Net, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Process, EngineShim, HostBridge, std.os.Libc }
 {
     let h = arg.host
     let lfd = move arg.listen_fd
@@ -98,8 +98,8 @@ fn accept_loop(move arg: ServerArg)
                 ti += 1u64
             }
         }
-        let count = std.sync.Shared.with(conns, { c => c.load(.Acquire) })
-        if count == 0xFFFF_FFFFu32 {
+        let stop = std.sync.Shared.with(conns, { c => c.load(.Acquire) }) == 0xFFFF_FFFFu32
+        if stop {
             Vec.drain_with(move threads) { move th => { let _ = std.sys.Thread.join(move th) } }
             std.sync.Shared.release_atomic(move conns)
             break
@@ -112,6 +112,7 @@ fn accept_loop(move arg: ServerArg)
                 continue
             }
         }
+        let count = std.sync.Shared.with(conns, { c => c.load(.Acquire) })
         if count >= max_connections {
             std.sys.Net.close_quiet(move cfd)
             continue
@@ -134,7 +135,7 @@ fn accept_loop(move arg: ServerArg)
 }
 
 fn connection_main(move arg: ConnArg)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Threads, std.sys.Process, EngineShim, HostBridge, std.os.Libc }
 {
     let h = arg.host
     let fd = move arg.fd
@@ -244,7 +245,7 @@ fn send_simple_error(fd: std.os.Fd, status: u16, msg: str) -> bool needs { std.s
 }
 
 fn serve_connection(h: HostHandle, fd: std.os.Fd, port: u16) -> bool
-    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Threads, std.sys.Process, EngineShim, HostBridge, std.os.Libc }
 {
     let buf = std.bytes.Bytes.with_capacity(8192u64)
     let scanned = 0u64

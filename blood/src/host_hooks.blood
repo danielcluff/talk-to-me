@@ -1,0 +1,320 @@
+/// Agent hooks: turn Claude Code, Codex and OpenCode end-of-turn payloads into
+/// speech through the local API. Hooks never fail the agent's turn.
+namespace talk_host
+
+fn jfield(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v is std.json.Value.Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            if keys[i] == key { return .Some(values[i].clone()) }
+        }
+    }
+    .None
+}
+
+fn jstr(v: std.json.Value) -> Option<str> {
+    if v is std.json.Value.Str { value } { return .Some(value.clone()) }
+    .None
+}
+
+fn jfield_str(v: std.json.Value, key: str) -> Option<str> {
+    match jfield(v, key) {
+        .Some(x) => jstr(x),
+        .None => .None
+    }
+}
+
+fn jfield_list(v: std.json.Value, key: str) -> Option<Vec<std.json.Value>> {
+    match jfield(v, key) {
+        .Some(x) => if x is std.json.Value.List { items } {
+            let out = Vec.new<std.json.Value>()
+            for i in 0..items.len() { out.push(items[i].clone()) }
+            .Some(out)
+        } else { .None },
+        .None => .None
+    }
+}
+
+fn path_base_dir(path: str) -> str {
+    let end = path.len
+    while end > 0u64 && path.byte(end - 1u64) == 47u8 { end -= 1u64 }
+    let cut = 0u64
+    let found = false
+    for i in 0..end {
+        if path.byte(i) == 47u8 { cut = i + 1u64; found = true }
+    }
+    if !found { return path[0..end].clone() }
+    path[cut..end].clone()
+}
+
+fn spawn_detached(argv: Vec<str>) needs { std.sys.Process } {
+    if argv.len() == 0u64 { return }
+    let cmd = std.sys.command(argv[0].clone())
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+    let child_opt: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+    let child = match child_opt { .Some(v) => v, .None => return }
+    match std.sys.IoChild.detach(move child) {
+        .Ok { value: _pid } => {}
+        .Err { error: std.sys.IoDetachError { child: c, error: _ } } => { c.abort() }
+    }
+}
+
+fn chain_only(rest: Vec<str>) needs { std.sys.Process } {
+    if rest.len() == 0u64 { return }
+    let last_idx = rest.len() - 1u64
+    let json = rest[last_idx]
+    for i in 0..last_idx {
+        if rest[i] == "--chain" && i + 1u64 < last_idx {
+            let argv = Vec.new<str>()
+            for j in i + 1u64..last_idx { argv.push(rest[j].clone()) }
+            argv.push(json.clone())
+            spawn_detached(argv)
+            return
+        }
+    }
+}
+
+fn speak_reply(mut c: CliClient, app: str, cwd: str, session: str, text: str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio }
+    fails { ClientError }
+{
+    if text.trim().len() == 0u64 { return }
+    let label = if cwd.len > 0u64 { path_base_dir(cwd) } else { "".clone() }
+    let body = SpeakBody {
+        kind: .Reply,
+        text: .Some(text.clone()),
+        format: .Markdown,
+        policy: .Replace,
+        source: talk_core.Source { app: app.clone(), label, session: session.clone() },
+    }
+    let payload = std.json.encode<SpeakBody>(body)
+    ensure_server(mut c)?
+    let _ = authorized_request(mut c, "POST", "/v1/speak", .Some(payload))?
+}
+
+fn read_stdin_text() -> str needs { std.sys.Stdio } {
+    let bytes_opt: Option<std.bytes.Bytes> = try { .Some(std.sys.Stdio.read_all_bytes(8u64 << 20u64)?) } catch { std.sys.IoError { .. } => .None }
+    match bytes_opt {
+        .Some(b) => std.text.from_utf8_lossy(b.view_of()),
+        .None => ""
+    }
+}
+
+fn is_prompt_content(content: std.json.Value) -> bool {
+    if content is std.json.Value.Str { .. } { return true }
+    if content is std.json.Value.List { items } {
+        for i in 0..items.len() {
+            let item = items[i]
+            if item is std.json.Value.Object { .. } {
+                match jfield_str(item, "type") {
+                    .Some(t) => if t == "text" { return true },
+                    .None => {}
+                }
+            }
+        }
+    }
+    false
+}
+
+fn last_claude_reply(path: str) -> Option<str> needs { std.sys.Fs } {
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None }
+    let st = match st_opt { .Some(v) => v, .None => return .None }
+    if st.len > (64u64 << 20u64) { return .None }
+    let data_opt = read_text_file(path)
+    let data = match data_opt { .Some(v) => v, .None => return .None }
+    let turn = std.bytes.Bytes.new()
+    let lines = std.text.split(data, "\n")
+    for li in 0..lines.len() {
+        let line = lines[li]
+        if line.len == 0u64 { continue }
+        let parsed: Option<std.json.Value> = try { .Some(std.json.decode<std.json.Value>(line)?) } catch { std.json.Bad { .. } => .None }
+        let v = match parsed { .Some(x) => x, .None => continue }
+        if !(v is std.json.Value.Object) { continue }
+        let kind_opt = jfield_str(v, "type")
+        let kind = match kind_opt { .Some(k) => k, .None => continue }
+        let msg = match jfield(v, "message") { .Some(m) => m, .None => continue }
+        if !(msg is std.json.Value.Object) { continue }
+        let content = match jfield(msg, "content") { .Some(x) => x, .None => continue }
+        if kind == "user" {
+            if is_prompt_content(content) { std.bytes.Bytes.clear(mut turn) }
+        } else if kind == "assistant" {
+            if content is std.json.Value.List { items } {
+                for i in 0..items.len() {
+                    let item = items[i]
+                    if !(item is std.json.Value.Object) { continue }
+                    let is_text = match jfield_str(item, "type") { .Some(t) => t == "text", .None => false }
+                    if !is_text { continue }
+                    let txt = match jfield_str(item, "text") { .Some(t) => t, .None => continue }
+                    if turn.len() > 0u64 { turn.push_str("\n\n") }
+                    turn.push_str(txt)
+                }
+            }
+        }
+    }
+    .Some(turn.into_str() ?? "")
+}
+
+fn hook_claude(mut c: CliClient) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { ClientError } {
+    let raw = read_stdin_text()
+    let parsed_opt: Option<ClaudeHookIn> = try { .Some(std.json.decode<ClaudeHookIn>(raw)?) } catch { std.json.Bad { .. } => .None }
+    let input = match parsed_opt { .Some(v) => v, .None => fail ClientError { msg: "invalid hook JSON" } }
+    let text = match input.last_assistant_message {
+        .Some(t) => t,
+        .None => if input.transcript_path.len > 0u64 { last_claude_reply(input.transcript_path) ?? "" } else { "".clone() }
+    }
+    speak_reply(mut c, "claude-code", input.cwd, input.session_id, text)?
+}
+
+@derive(std.Json)
+priv struct ClaudeHookIn {
+    session_id: str = ""
+    cwd: str = ""
+    transcript_path: str = ""
+    last_assistant_message: Option<str> = .None
+    stop_hook_active: bool = false
+}
+
+@derive(std.Json)
+priv struct CodexHookIn {
+    type: str = ""
+    @std.Json(rename: "thread-id") thread_id: str = ""
+    cwd: str = ""
+    @std.Json(rename: "last-assistant-message") last_assistant_message: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct OpenCodeHookIn {
+    session_id: str = ""
+    cwd: str = ""
+    text: str = ""
+}
+
+fn path_list(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = Vec.new<str>()
+    let entries_opt: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
+    let entries = match entries_opt { .Some(v) => v, .None => return out }
+    for i in 0..entries.len() {
+        let name = entries[i].name
+        if name.len == 0u64 || name.byte(0u64) == 46u8 { continue }
+        out.push(name.clone())
+    }
+    out.sort_by(|a: str, b: str| -> std.Ordering { b.cmp(a) })
+    out
+}
+
+fn codex_thread_meta_body(id: str, codex_home: str) -> Option<str> needs { std.sys.Fs } {
+    let sessions = talk_core.path_join(codex_home, "sessions")
+    let suffix = "-${id}.jsonl"
+    let days_left = 62u64
+    let years = path_list(sessions)
+    for yi in 0..years.len() {
+        let ydir = talk_core.path_join(sessions, years[yi])
+        let months = path_list(ydir)
+        for mi in 0..months.len() {
+            let mdir = talk_core.path_join(ydir, months[mi])
+            let days = path_list(mdir)
+            for di in 0..days.len() {
+                if days_left == 0u64 { return .None }
+                days_left -= 1u64
+                let ddir = talk_core.path_join(mdir, days[di])
+                let names = path_list(ddir)
+                for ni in 0..names.len() {
+                    let name = names[ni]
+                    if !name.ends_with(suffix) { continue }
+                    let full = talk_core.path_join(ddir, name)
+                    return first_line_of(full)
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn first_line_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let got: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    let data = match got { .Some(v) => v, .None => return .None }
+    match talk_host.find_opt(data, "\n") {
+        .Some(i) => .Some(data[0..i].clone()),
+        .None => .Some(data.clone())
+    }
+}
+
+fn hook_codex(mut c: CliClient, rest: Vec<str>) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { ClientError } {
+    if rest.len() == 0u64 { fail ClientError { msg: "MissingPayload" } }
+    chain_only(rest)
+    let json = rest[rest.len() - 1u64]
+    let parsed_opt: Option<CodexHookIn> = try { .Some(std.json.decode<CodexHookIn>(json)?) } catch { std.json.Bad { .. } => .None }
+    let input = match parsed_opt { .Some(v) => v, .None => return }
+    if input.type != "agent-turn-complete" { return }
+    let msg = match input.last_assistant_message { .Some(v) => v, .None => "".clone() }
+    if talk_core.is_title_turn(msg) { return }
+    if input.thread_id.len > 0u64 {
+        match codex_thread_meta_impl(input.thread_id) {
+            .Some(line) => if !talk_core.is_user_thread(line) { return },
+            .None => {}
+        }
+    }
+    speak_reply(mut c, "codex", input.cwd, input.thread_id, msg)?
+}
+
+fn codex_thread_meta_impl(id: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for i in 0..id.len {
+        let ch = id.byte(i)
+        let ok = (ch >= 48u8 && ch <= 57u8) || (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8) || ch == 45u8
+        if !ok { return .None }
+    }
+    let codex_home = match std.sys.Env.var("CODEX_HOME") {
+        .Some(ch) => ch,
+        .None => match home_dir() {
+            .Some(h) => talk_core.path_join(h, ".codex"),
+            .None => return .None
+        }
+    }
+    codex_thread_meta_body(id, codex_home)
+}
+
+fn hook_opencode(mut c: CliClient) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { ClientError } {
+    let raw = read_stdin_text()
+    let parsed_opt: Option<OpenCodeHookIn> = try { .Some(std.json.decode<OpenCodeHookIn>(raw)?) } catch { std.json.Bad { .. } => .None }
+    let input = match parsed_opt { .Some(v) => v, .None => fail ClientError { msg: "invalid hook JSON" } }
+    speak_reply(mut c, "opencode", input.cwd, input.session_id, input.text)?
+}
+
+/// Entry point for `talktome hook ...`; catches hook failures and writes them to
+/// stderr so an agent's turn is never failed. Returns false only for an unknown hook.
+pub fn run_hook(mut c: CliClient, which: str, args: Vec<str>)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio }
+    fails { ClientError }
+{
+    if which != "claude" && which != "codex" && which != "opencode" {
+        fail ClientError { msg: "unknown hook ${which}" }
+    }
+    let suppressed = std.sys.Env.var("TALKTOME_SUPPRESS") is .Some
+    if suppressed {
+        if which == "codex" { chain_only(args) }
+        return
+    }
+    let res: Result<(), ClientError> = try {
+        if which == "claude" {
+            hook_claude(mut c)?
+        } else if which == "codex" {
+            hook_codex(mut c, args)?
+        } else {
+            hook_opencode(mut c)?
+        }
+        .Ok { value: () }
+    } catch {
+        e => .Err { error: e }
+    }
+    match res {
+        .Ok(_) => {}
+        .Err(e) => std.sys.Stdio.eprintln("talktome hook ${which}: ${e.msg}")
+    }
+}

@@ -54,7 +54,9 @@ pub fn create_host(from_env: bool, home_arg: Option<str>) -> Option<HostInit>
     let mono = now_mono_ms()
     rt.set_clock(wall, mono)
     rt.last_active_ms = wall
-    let h_opt = HostHandle.new(HostState { paths: talk_core.clone_paths(paths), runtime: rt, token: token.clone(), allow_shutdown: false })
+    let home_opt = std.sys.Env.var("HOME")
+    let home_dir = match home_opt { .Some(v) => v.clone(), .None => "/tmp".clone() }
+    let h_opt = HostHandle.new(HostState { paths: talk_core.clone_paths(paths), runtime: rt, token: token.clone(), allow_shutdown: false, home_dir })
     let handle = match h_opt {
         .Some(v) => v,
         .None => return .None

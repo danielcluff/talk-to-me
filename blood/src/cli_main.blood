@@ -252,8 +252,7 @@ fn cmd_pair(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio, s
     }
     if (rest[0] == "approve" || rest[0] == "deny") && rest.len() == 2u64 {
         let _ = talk_host.authorized_request(mut c, "POST", "/v1/pair/${rest[1]}/${rest[0]}", .Some("{}"))?
-        let verb = if rest[0] == "approve" { "approved" } else { "denied" }
-        out_line("${verb} request ${rest[1]}")
+        if rest[0] == "approve" { out_line("approved request ${rest[1]}") } else { out_line("denied request ${rest[1]}") }
         return
     }
     if rest[0] == "forget" && rest.len() == 2u64 {
@@ -459,12 +458,11 @@ fn cmd_install(mut c: talk_host.CliClient, rest: Vec<str>, install: bool) needs 
         fail cli_fail("usage: talktome ${if install { "install" } else { "uninstall" }} chatgpt|claude|codex|opencode|herdr")
     }
     let target = rest[0]
-    if target == "chatgpt" {
-        let msg = talk_host.install_chatgpt(install)?
-        out_line(msg)
-        return
+    let res = talk_host.install_target(target, install)?
+    match res {
+        .Ok(v) => out_line(v),
+        .Err(e) => fail e
     }
-    fail cli_fail("unknown target ${target}")
 }
 
 fn serve_cmd(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Stdio, talk_host.EngineShim, talk_host.HostBridge, std.os.Libc } {
@@ -493,6 +491,7 @@ fn serve_cmd(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Threads, std.sy
     std.sync.Shared.release_mutex(move sh)
     let use_port = match port_override { .Some(v) => v, .None => port_base }
     if !talk_host.start_engine(h) { eprint("talktome: could not start engine worker"); return 1u8 }
+    if !talk_host.start_brief(h) { eprint("talktome: could not start briefing worker"); return 1u8 }
     if !talk_host.start_server(h, use_port) { eprint("talktome: a server is already running on port ${use_port}"); return 1u8 }
     loop {
         std.sys.Clock.sleep(std.time.millis(1000))
@@ -543,11 +542,19 @@ fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std
     if cmd == "install" { cmd_install(mut mut_c, rest, true)?; return 0u8 }
     if cmd == "uninstall" { cmd_install(mut mut_c, rest, false)?; return 0u8 }
     if cmd == "hook" {
-        out_line("hook not ported yet")
+        if rest.len() == 0u64 { fail cli_fail("usage: talktome hook claude|codex|opencode") }
+        let which = rest[0]
+        let hargs = Vec.new<str>()
+        for i in 1..rest.len() { hargs.push(rest[i].clone()) }
+        talk_host.run_hook(mut mut_c, which, hargs)?
         return 0u8
     }
     if cmd == "integrations" {
-        out_line("integrations not ported yet")
+        if rest.len() > 0u64 && rest[0] == "--json" {
+            out_text(talk_host.integrations_json())
+        } else {
+            out_text(talk_host.integrations_text())
+        }
         return 0u8
     }
     speak_cmd(mut mut_c, args, false)?

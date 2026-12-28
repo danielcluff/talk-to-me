@@ -197,7 +197,8 @@ static NSStatusItem *g_status_item = nil;
 static BtmStatusController *g_status_controller = nil;
 static NSImage *g_status_base = nil;
 static NSImage *g_status_listening = nil;
-static NSImage *g_status_frames[8] = {0};
+enum { BTM_STATUS_FRAME_COUNT = 16 };
+static NSImage *g_status_frames[BTM_STATUS_FRAME_COUNT] = {0};
 static NSTimer *g_status_timer = nil;
 static NSUInteger g_status_phase = 0;
 static int32_t g_status_mode = -1;
@@ -243,9 +244,15 @@ static NSImage *btm_status_animated_frame(NSUInteger phase) {
     NSImage *out = [NSImage imageWithSize:NSMakeSize(21.0, 21.0) flipped:NO drawingHandler:^BOOL(NSRect rect) {
         (void)rect;
         [NSColor.blackColor setFill];
+        const double t = ((double)phase / (double)BTM_STATUS_FRAME_COUNT) * 2.0 * M_PI;
         for (int i = 0; i < 6; i++) {
-            const double angle = (phase / 8.0) * 2.0 * M_PI - (double)i * 0.85;
-            const CGFloat factor = 0.58 + 0.42 * (0.5 + 0.5 * sin(angle));
+            // Two travelling waves (2 and 3 cycles per loop) keep the waveform
+            // silhouette while giving each spike its own equalizer-like bounce.
+            const double di = (double)i;
+            const double s1 = sin(t * 2.0 - di * 1.05);
+            const double s2 = sin(t * 3.0 + di * 0.65);
+            const double energy = 0.5 + 0.5 * (0.62 * s1 + 0.38 * s2);
+            const CGFloat factor = (CGFloat)(0.44 + 0.56 * energy);
             const CGFloat h = hs[i] * factor;
             const CGFloat y = 10.5 - h * 0.5;
             const CGFloat r = ws[i] * 0.5;
@@ -262,15 +269,17 @@ static NSImage *btm_status_animated_frame(NSUInteger phase) {
 
 static void btm_status_ensure_frames(void) {
     if (g_status_frames[0]) return;
-    for (NSUInteger i = 0; i < 8; i++) g_status_frames[i] = btm_status_animated_frame(i);
+    for (NSUInteger i = 0; i < BTM_STATUS_FRAME_COUNT; i++) {
+        g_status_frames[i] = btm_status_animated_frame(i);
+    }
 }
 
 static void btm_status_start_timer(void) {
     if (g_status_timer) return;
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.09 repeats:YES block:^(NSTimer *t) {
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.06 repeats:YES block:^(NSTimer *t) {
         (void)t;
         if (!g_status_item || g_status_mode != 1u) return;
-        g_status_phase = (g_status_phase + 1u) % 8u;
+        g_status_phase = (g_status_phase + 1u) % BTM_STATUS_FRAME_COUNT;
         NSStatusBarButton *button = g_status_item.button;
         if (button && g_status_frames[g_status_phase]) button.image = g_status_frames[g_status_phase];
     }];

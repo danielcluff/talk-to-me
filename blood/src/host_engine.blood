@@ -182,15 +182,16 @@ priv fn compute_action(h: HostHandle, wall_ms: i64, mono_ms: i64) -> EngineActio
     res
 }
 
-priv fn mark_load_failed(h: HostHandle, msg: str) {
+priv fn mark_load_failed(h: HostHandle, msg: str) needs { HostBridge } {
     let sh = h.state_shared()
     std.sync.Shared.with_mutex(sh) { mut st =>
         st.runtime.model_load_failed(msg.clone())
     }
     std.sync.Shared.release_mutex(move sh)
+    wake_ui()
 }
 
-priv fn do_load(h: HostHandle, m: StoredModel) -> u64 needs { std.sys.Fs, std.sys.Clock, EngineShim } {
+priv fn do_load(h: HostHandle, m: StoredModel) -> u64 needs { std.sys.Fs, std.sys.Clock, EngineShim, HostBridge } {
     if !installed_check(m) {
         let msg = "model ${m.id} is not installed (talktome models download ${m.id})"
         mark_load_failed(h, msg)
@@ -242,6 +243,7 @@ priv fn do_load(h: HostHandle, m: StoredModel) -> u64 needs { std.sys.Fs, std.sy
     }
     std.sync.Shared.release_mutex(move sh)
     ensure_playing(h)
+    wake_ui()
     engine
 }
 
@@ -255,7 +257,7 @@ priv fn c_string(buf: [u8]) -> str {
     out.into_str() ?? ""
 }
 
-priv fn do_synth(h: HostHandle, engine: u64, w: talk_core.SynthWork) needs { std.sys.Clock, EngineShim } {
+priv fn do_synth(h: HostHandle, engine: u64, w: talk_core.SynthWork) needs { std.sys.Clock, EngineShim, HostBridge } {
     let pcm_vec = do_synth_raw(engine, w)
     let box_id = std.hot.box_new<Vec<f32>>(move pcm_vec)
     let wall_ns = std.time.wall_ns()
@@ -272,6 +274,7 @@ priv fn do_synth(h: HostHandle, engine: u64, w: talk_core.SynthWork) needs { std
     }
     std.sync.Shared.release_mutex(move sh)
     ensure_playing(h)
+    wake_ui()
 }
 
 priv fn do_synth_raw(engine: u64, w: talk_core.SynthWork) -> Vec<f32> needs { EngineShim } {
@@ -290,12 +293,13 @@ priv fn do_synth_raw(engine: u64, w: talk_core.SynthWork) -> Vec<f32> needs { En
     pcm
 }
 
-priv fn do_unload(h: HostHandle, engine: u64) needs { EngineShim } {
+priv fn do_unload(h: HostHandle, engine: u64) needs { EngineShim, HostBridge } {
     if engine != 0u64 { EngineShim.btm_engine_free(engine) }
     release_audio(h)
     let sh = h.state_shared()
     std.sync.Shared.with_mutex(sh) { mut st => st.runtime.model_unloaded() }
     std.sync.Shared.release_mutex(move sh)
+    wake_ui()
 }
 
 pub fn engine_worker_run(move a: EngineArg)
@@ -305,6 +309,7 @@ pub fn engine_worker_run(move a: EngineArg)
     let wake = move a.wake
     let engine: u64 = 0u64
     loop {
+        flush_history_if_dirty(h)
         let wall_ns = std.time.wall_ns()
         let mono_ns: u64 = std.sys.Clock.now()
         let wall_ms = wall_ns / 1_000_000i64
@@ -312,11 +317,15 @@ pub fn engine_worker_run(move a: EngineArg)
         let action = compute_action(h, wall_ms, mono_ms)
         match move action {
             .Stop => break
-            .Continue => continue
+            .Continue => {
+                wake_ui()
+                continue
+            }
             .FailAll => {
                 let sh = h.state_shared()
                 std.sync.Shared.with_mutex(sh) { mut st => talk_core.fail_pending(mut st.runtime) }
                 std.sync.Shared.release_mutex(move sh)
+                wake_ui()
                 continue
             }
             .LoadReject { msg } => {

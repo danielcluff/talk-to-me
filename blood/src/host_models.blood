@@ -157,3 +157,31 @@ pub fn remove_model_dir(dir: str) -> bool needs { std.sys.Fs } {
     let ok = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
     ok
 }
+
+pub fn clone_model_info(m: ModelInfoBody) -> ModelInfoBody {
+    let files = Vec.new<DiskFileBody>()
+    for i in 0..m.files.len() {
+        let f = m.files[i]
+        files.push(DiskFileBody { name: f.name.clone(), size: f.size, partial: f.partial })
+    }
+    let download: Option<DownloadBody> = match m.download {
+        .Some(d) => .Some(DownloadBody { done: d.done, total: d.total, active: d.active, error: d.error.clone() }),
+        .None => .None
+    }
+    ModelInfoBody {
+        id: m.id.clone(),
+        kind: m.kind.clone(),
+        name: m.name.clone(),
+        description: m.description.clone(),
+        recommended: m.recommended,
+        size: m.size,
+        installed: m.installed,
+        active: m.active,
+        loaded: m.loaded,
+        dir: m.dir.clone(),
+        disk_bytes: m.disk_bytes,
+        partial_bytes: m.partial_bytes,
+        files,
+        download,
+    }
+}

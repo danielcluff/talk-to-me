@@ -1,0 +1,200 @@
+/// Small HTTP client for the talktome CLI (loopback only, proof-checked health).
+namespace talk_host
+
+pub struct ClientError { msg: str }
+
+pub struct CliClient {
+    paths: talk_core.Paths
+    port: u16
+    token: str = ""
+}
+
+pub struct HttpReply {
+    status: u16
+    body: str
+}
+
+pub fn client_from_env() -> Option<CliClient> needs { std.sys.Env, std.sys.Fs } {
+    let paths = match paths_from_env() { .Some(p) => p, .None => return .None }
+    let settings = load_settings(paths)
+    let token = read_token(paths) ?? ""
+    .Some(CliClient { paths: talk_core.clone_paths(paths), port: settings.port, token })
+}
+
+pub fn http_request(port: u16, method: str, path: str, body: Option<str>, token: str) -> Option<HttpReply>
+    needs { std.sys.Net, std.sys.Clock }
+{
+    let addr = std.sys.SocketAddr.localhost(port)
+    let conn_res: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(addr, .None)
+    let fd = match move conn_res {
+        .Ok(v) => v,
+        .Err(_) => return .None
+    }
+    defer std.sys.Net.close_quiet(move fd)
+    let req = std.bytes.Bytes.with_capacity(1024u64)
+    req.push_str("${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n")
+    if token.len > 0u64 {
+        req.push_str("Authorization: Bearer ${token}\r\n")
+    }
+    match body {
+        .Some(b) => {
+            req.push_str("Content-Type: application/json\r\nContent-Length: ${b.len()}\r\n\r\n")
+            req.push_str(b)
+        }
+        .None => { req.push_str("\r\n") }
+    }
+    let rq: [u8] = req.view_of()
+    let sent: bool = try { std.sys.Net.send(fd, rq)?; true } catch { std.sys.IoError { .. } => false }
+    if !sent { return .None }
+    let buf = std.bytes.Bytes.with_capacity(8192u64)
+    loop {
+        let got_res: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut buf, 16384u64)
+        let got = match move got_res {
+            .Ok(v) => v,
+            .Err(_) => return .None
+        }
+        if got == 0u64 { break }
+        if buf.len() > (16u64 << 20u64) { break }
+    }
+    let raw: [u8] = buf.view_of()
+    // find header end
+    let head_end = 0u64
+    let found = false
+    let i = 0u64
+    while i + 3u64 < raw.len {
+        if raw[i] == 13u8 && raw[i + 1u64] == 10u8 && raw[i + 2u64] == 13u8 && raw[i + 3u64] == 10u8 {
+            head_end = i
+            found = true
+            break
+        }
+        i += 1u64
+    }
+    if !found { return .None }
+    let head_opt: Option<str> = try { .Some(std.text.from_utf8_slice(raw[0..head_end])?) } catch { std.Malformed { .. } => .None }
+    let head_text = head_opt ?? ""
+    let parts_all = std.text.split(head_text, "\r\n")
+    let first_line = if parts_all.len() > 0u64 { parts_all[0].clone() } else { return .None }
+    let pieces = std.text.split(first_line, " ")
+    if pieces.len() < 2u64 { return .None }
+    let status = match parse_u64_text(pieces[1]) { .Some(v) => v.to_u16(), .None => return .None }
+    let body_start = head_end + 4u64
+    let body_str = if body_start <= raw.len {
+        std.text.from_utf8_lossy(raw[body_start..raw.len])
+    } else {
+        ""
+    }
+    .Some(HttpReply { status, body: body_str })
+}
+
+fn health_ok(port: u16, token: str) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Random } {
+    if token.len == 0u64 { return false }
+    let raw_res: Result<Vec<u8>, std.os.Errno> = try std.sys.Random.bytes(16u64)
+    let raw = match move raw_res { .Ok(v) => v, .Err(_) => return false }
+    let challenge = talk_core.bytes_to_hex(raw.view_of())
+    let path = "/v1/health?challenge=${challenge}"
+    let reply_opt = http_request(port, "GET", path, .None, "")
+    let reply = match reply_opt { .Some(v) => v, .None => return false }
+    if reply.status != 200u16 { return false }
+    let parsed: Option<HealthProofProbe> = try { .Some(std.json.decode<HealthProofProbe>(reply.body)?) } catch { std.json.Bad { .. } => .None }
+    let p = match parsed { .Some(v) => v, .None => return false }
+    let proof = match p.proof { .Some(v) => v, .None => return false }
+    let want = talk_core.hmac_sha256_hex(token, "talktome-health:${challenge}")
+    talk_core.constant_time_equal(proof, want)
+}
+
+@derive(std.Json)
+priv struct HealthProofProbe {
+    proof: Option<str> = .None
+}
+
+pub fn refresh_token(mut c: CliClient) needs { std.sys.Fs } {
+    if c.token.len == 0u64 {
+        c.token = read_token(c.paths) ?? ""
+    }
+}
+
+/// Make sure a server is running (starting `serve` if needed) and the token is loaded.
+pub fn ensure_server(mut c: CliClient) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    refresh_token(mut c)
+    if c.token.len > 0u64 && health_ok(c.port, c.token) { return }
+    let custom_home = std.sys.Env.var("TALKTOME_HOME")
+    if custom_home is .None {
+        let open_cmd = std.sys.command("/usr/bin/open")
+        std.sys.arg(mut open_cmd, "-g")
+        std.sys.arg(mut open_cmd, "-b")
+        std.sys.arg(mut open_cmd, "dev.talktome.app")
+        let _open_out: Option<std.sys.Output> = try { .Some(std.sys.Process.run_status(open_cmd)?) } catch { std.sys.IoError { .. } => .None }
+        let waited = 0u64
+        while waited < 10000u64 {
+            std.sys.Clock.sleep(std.time.millis(100))
+            waited += 100u64
+            refresh_token(mut c)
+            if c.token.len > 0u64 && health_ok(c.port, c.token) { return }
+        }
+    }
+    if port_in_use(c.port) {
+        fail ClientError { msg: "port ${c.port} is held by something that isn't this Talk to Me (or the token file changed); not sending the token" }
+    }
+    let exe = match (try std.sys.Process.self_path()) {
+        .Ok(v) => v,
+        .Err(_) => fail ClientError { msg: "cannot find the talktome executable" }
+    }
+    let made = try { std.sys.Fs.make_dir_all(c.paths.logs)?; true } catch { std.sys.IoError { .. } => false }
+    if !made { fail ClientError { msg: "cannot create ${c.paths.logs}" } }
+    let log_path = talk_core.path_join(c.paths.logs, "server.log")
+    let sh = std.sys.command("/bin/sh")
+    std.sys.arg(mut sh, "-c")
+    std.sys.arg(mut sh, "nohup \"$0\" serve >>\"$1\" 2>&1 &")
+    std.sys.arg(mut sh, exe)
+    std.sys.arg(mut sh, log_path)
+    let _sh_out: Option<std.sys.Output> = try { .Some(std.sys.Process.run_status(sh)?) } catch { std.sys.IoError { .. } => .None }
+    let waited = 0u64
+    while waited <= 15000u64 {
+        refresh_token(mut c)
+        if c.token.len > 0u64 && health_ok(c.port, c.token) { return }
+        waited += 100u64
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    if c.token.len == 0u64 {
+        fail ClientError { msg: "the server did not start; see ${log_path}" }
+    }
+    fail ClientError { msg: "the server did not start; see ${log_path}" }
+}
+
+pub fn error_message_from_body(body: str) -> Option<str> {
+    let parsed: Option<ApiErrorBody> = try { .Some(std.json.decode<ApiErrorBody>(body)?) } catch { std.json.Bad { .. } => .None }
+    match parsed {
+        .Some(e) => if e.error.len > 0u64 { .Some(e.error) } else { .None },
+        .None => .None
+    }
+}
+
+pub fn authorized_request(mut c: CliClient, method: str, path: str, body: Option<str>) -> HttpReply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError }
+{
+    ensure_server(mut c)?
+    let reply_opt = http_request(c.port, method, path, body, c.token)
+    let reply = match reply_opt {
+        .Some(v) => v,
+        .None => fail ClientError { msg: "cannot reach the server on port ${c.port}" }
+    }
+    if reply.status >= 300u16 {
+        let msg = error_message_from_body(reply.body) ?? reply.body
+        fail ClientError { msg }
+    }
+    reply
+}
+
+pub fn raw_authorized(mut c: CliClient, method: str, path: str, body: Option<str>) -> Option<HttpReply>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Process }
+{
+    let res: Option<HttpReply> = try {
+        .Some(authorized_request(mut c, method, path, body)?)
+    } catch {
+        ClientError { msg } => {
+            let _ = msg
+            .None
+        }
+    }
+    res
+}

@@ -144,7 +144,7 @@ pub fn HostHandle.asr_shared(h: HostHandle) -> std.sync.Shared<std.sync.Mutex<As
 /// AudioQueue pulls samples from the runtime through this exported C ABI function.
 @export("btm_audio_pull")
 pub fn audio_pull_export(host: u64, mut out: [f32]) -> u64 {
-    provide { std.sys.Clock.Live } {
+    provide { std.sys.Clock.Live, HostBridge } {
         let wall_ns = std.time.wall_ns()
         let mono_ns: u64 = std.sys.Clock.now()
         let wall_ms = wall_ns / 1_000_000i64
@@ -152,17 +152,24 @@ pub fn audio_pull_export(host: u64, mut out: [f32]) -> u64 {
         let h = HostHandle { box_id: host }
         let sh = h.state_shared()
         let pulled = std.sync.Shared.with_mutex(sh) { mut st =>
+            let before_seq = st.runtime.current_seq()
             st.runtime.set_clock(wall_ms, mono_ms)
             let ch = if st.runtime.channels > 0u32 { st.runtime.channels.to_u64() } else { 1u64 }
             let frames = out.len() / ch
             let total = frames * ch
             let tmp = Vec.filled<f32>(total, 0.0f32)
             let n = st.runtime.pull(mut tmp.slice_mut(0u64, total), frames)
-            (n, tmp)
+            let changed = st.runtime.current_seq() != before_seq
+            (n, tmp, changed)
         }
         std.sync.Shared.release_mutex(move sh)
         let n = pulled.0
         let src = pulled.1
+        let changed = pulled.2
+        if changed {
+            h.notify_engine()
+            HostBridge.btm_wake_notify()
+        }
         let copied = if out.len() < src.len() { out.len() } else { src.len() }
         let k: u64 = 0u64
         while k < copied {

@@ -139,3 +139,24 @@ pub fn host_port(h: HostHandle) -> u16 {
     std.sync.Shared.release_mutex(move sh)
     p
 }
+
+/// Persist history.json if the runtime marked it dirty.
+pub fn flush_history_if_dirty(h: HostHandle) needs { std.sys.Fs } {
+    let sh = h.state_shared()
+    let out = std.sync.Shared.with_mutex(sh) { mut st =>
+        match st.runtime.take_history_write() {
+            .Some(w) => Option<(talk_core.Paths, talk_core.HistoryWrite)>.Some { value: (talk_core.clone_paths(st.paths), w) },
+            .None => Option<(talk_core.Paths, talk_core.HistoryWrite)>.None
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    match move out {
+        .Some(pair) => {
+            let paths = move pair.0
+            let w = move pair.1
+            let made = try { std.sys.Fs.make_dir_all(paths.root)?; true } catch { std.sys.IoError { .. } => false }
+            if made { let _ = write_json_file("${paths.root}/history.json", w.json) }
+        }
+        .None => {}
+    }
+}

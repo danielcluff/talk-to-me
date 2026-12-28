@@ -1,0 +1,202 @@
+/// Agent integrations (installers/hooks); the ChatGPT Open-in handler is ported first.
+namespace talk_host
+
+priv const handler_start: str = "# Begin Talk to Me file handler\n[desktop.custom_file_handlers.talk-to-me]\n"
+priv const handler_end: str = "# End Talk to Me file handler\n"
+
+pub enum HandlerError { Conflict }
+
+fn find_opt(s: str, needle: str) -> Option<u64> {
+    let out: Option<u64> = try { .Some(std.text.find(s, needle)?) } catch { std.NotFound { .. } => .None }
+    out
+}
+
+fn contains(s: str, needle: str) -> bool {
+    find_opt(s, needle) is .Some
+}
+
+fn concat3(a: str, b: str, c: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(a.len + b.len + c.len)
+    out.push_str(a)
+    out.push_str(b)
+    out.push_str(c)
+    out.into_str() ?? ""
+}
+
+pub fn home_dir() -> Option<str> needs { std.sys.Env } {
+    std.sys.Env.var("HOME")
+}
+
+pub fn codex_config() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("CODEX_HOME") {
+        .Some(ch) => .Some(talk_core.path_join(ch, "config.toml")),
+        .None => match home_dir() {
+            .Some(h) => .Some(talk_core.path_join(talk_core.path_join(h, ".codex"), "config.toml")),
+            .None => .None
+        }
+    }
+}
+
+pub fn cli_path() -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let home = match home_dir() { .Some(v) => v, .None => return .None }
+    let linked = talk_core.path_join(talk_core.path_join(talk_core.path_join(home, ".local"), "bin"), "talktome")
+    let exists_opt: Option<bool> = try { .Some(std.sys.Fs.exists(linked)?) } catch { std.sys.IoError { .. } => .None }
+    if exists_opt ?? false { return .Some(linked) }
+    match (try std.sys.Process.self_path()) {
+        .Ok(p) => .Some(p),
+        .Err(_) => .None
+    }
+}
+
+pub fn source_dir() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let exe = match (try std.sys.Process.self_path()) {
+        .Ok(p) => p,
+        .Err(_) => return .None
+    }
+    let dir = parent_dir(exe)
+    let c1 = talk_core.path_join(dir, "integrations")
+    let c2 = talk_core.path_join(talk_core.path_join(talk_core.path_join(talk_core.path_join(dir, ".."), "share"), "talk-to-me"), "integrations")
+    let e1_opt: Option<bool> = try { .Some(std.sys.Fs.exists(c1)?) } catch { std.sys.IoError { .. } => .None }
+    if e1_opt ?? false { return .Some(c1) }
+    let e2_opt: Option<bool> = try { .Some(std.sys.Fs.exists(c2)?) } catch { std.sys.IoError { .. } => .None }
+    if e2_opt ?? false { return .Some(c2) }
+    .None
+}
+
+fn tokenize_key_parts(key: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let start = 0u64
+    let have = false
+    for i in 0..key.len {
+        let b = key.byte(i)
+        let sep = b == 91u8 || b == 93u8 || b == 34u8 || b == 39u8 || b == 46u8 || b == 32u8 || b == 9u8 || b == 13u8
+        if sep {
+            if have {
+                out.push(key[start..i].clone())
+                have = false
+            }
+        } else if !have {
+            start = i
+            have = true
+        }
+    }
+    if have { out.push(key[start..key.len].clone()) }
+    out
+}
+
+pub fn edit_file_handler(data: str, handler: Option<str>) -> Result<str, HandlerError> {
+    let start_opt = find_opt(data, handler_start)
+    let end_opt = find_opt(data, handler_end)
+    if start_opt is .Some || end_opt is .Some {
+        let i = match start_opt { .Some(v) => v, .None => return .Err { error: .Conflict } }
+        let j = match end_opt { .Some(v) => v, .None => return .Err { error: .Conflict } }
+        if j < i + handler_start.len || (i > 0u64 && data.byte(i - 1u64) != 10u8) {
+            return .Err { error: .Conflict }
+        }
+        let inner = data[i + handler_start.len..j].clone()
+        let lines = std.text.split(inner, "\n")
+        for k in 0..lines.len() {
+            let trimmed = lines[k].trim_start()
+            if trimmed.len() > 0u64 && trimmed.byte(0u64) == 91u8 {
+                return .Err { error: .Conflict }
+            }
+        }
+        let before = if handler is .None && i > 0u64 { i - 1u64 } else { i }
+        let table = match handler { .Some(h) => h, .None => "" }
+        let after = data[j + handler_end.len..data.len()]
+        return .Ok { value: concat3(data[0..before], table, after) }
+    }
+    let table = match handler { .Some(h) => h, .None => return .Ok { value: data.clone() } }
+    let lines = std.text.split(data, "\n")
+    for k in 0..lines.len() {
+        let line = lines[k]
+        let eq_opt = find_opt(line, "=")
+        let hash_opt = find_opt(line, "#")
+        let stop = match (eq_opt, hash_opt) {
+            (.Some(e), .Some(h)) => if e < h { e } else { h },
+            (.Some(e), .None) => e,
+            (.None, .Some(h)) => h,
+            (.None, .None) => line.len
+        }
+        let key = line[0..stop]
+        if !contains(key, "custom_file_handlers") { continue }
+        let parts = tokenize_key_parts(key)
+        let pi = 0u64
+        while pi < parts.len() {
+            if parts[pi] == "custom_file_handlers" {
+                if pi + 1u64 < parts.len() {
+                    if parts[pi + 1u64] == "talk-to-me" {
+                        return .Err { error: .Conflict }
+                    }
+                } else if eq_opt is .Some {
+                    return .Err { error: .Conflict }
+                }
+                break
+            }
+            pi += 1u64
+        }
+    }
+    .Ok { value: concat3(data, "\n", table) }
+}
+
+fn parent_dir(path: str) -> str {
+    let cut = 0u64
+    for i in 0..path.len {
+        if path.byte(i) == 47u8 { cut = i }
+    }
+    if cut == 0u64 { ".".clone() } else { path[0..cut].clone() }
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    let e_opt: Option<bool> = try { .Some(std.sys.Fs.exists(path)?) } catch { std.sys.IoError { .. } => .None }
+    e_opt ?? false
+}
+
+pub fn install_chatgpt(install: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ClientError } {
+    let config = match codex_config() {
+        .Some(v) => v,
+        .None => fail ClientError { msg: "HOME is not set" }
+    }
+    let resolved_opt: Option<str> = try { .Some(std.sys.Fs.resolve(config)?) } catch { std.sys.IoError { .. } => .None }
+    let path = match resolved_opt { .Some(p) => p, .None => config.clone() }
+    let data = read_text_file(path) ?? ""
+    let table: Option<str> = if install {
+        let cli = match cli_path() { .Some(v) => v, .None => fail ClientError { msg: "cannot find the talktome executable" } }
+        let src = match source_dir() { .Some(v) => v, .None => fail ClientError { msg: "integration files not found next to the executable" } }
+        let png_path = talk_core.path_join(talk_core.path_join(talk_core.path_join(src, "browser"), "icons"), "icon48.png")
+        let png_bytes_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(png_path)?) } catch { std.sys.IoError { .. } => .None }
+        let png = match png_bytes_opt { .Some(v) => v, .None => fail ClientError { msg: "integration icon not found at ${png_path}" } }
+        let png_slice: [u8] = png.view_of()
+        let icon = std.enc.base64_str(png_slice, std.enc.Base64.Standard)
+        let cli_json = std.json.encode<str>(cli)
+        let b = std.bytes.Bytes.with_capacity(256u64 + icon.len)
+        b.push_str(handler_start)
+        b.push_str("label = \"Talk to Me\"\nicon = \"data:image/png;base64,")
+        b.push_str(icon)
+        b.push_str("\"\ncommand = ")
+        b.push_str(cli_json)
+        b.push_str("\nargs = [\"--file\"]\nsupports_ssh = false\n")
+        b.push_str(handler_end)
+        .Some(b.into_str() ?? "")
+    } else {
+        .None
+    }
+    let edited_res = edit_file_handler(data, table)
+    let edited = match edited_res {
+        .Ok(v) => v,
+        .Err(_) => fail ClientError { msg: "ChatGPT: conflicting file handler in ${path}. No changes made." }
+    }
+    if edited != data {
+        if data.len > 0u64 {
+            let backup = "${path}.talktome-files-backup"
+            if !file_exists(backup) {
+                let _ = write_private_text(backup, data)
+            }
+        }
+        let parent = parent_dir(path)
+        let made = try { std.sys.Fs.make_dir_all(parent)?; true } catch { std.sys.IoError { .. } => false }
+        if !made { fail ClientError { msg: "cannot create ${parent}" } }
+        if !write_private_text(path, edited) { fail ClientError { msg: "cannot write ${path}" } }
+    }
+    if install { "ChatGPT: added Talk to Me in Open in. Restart ChatGPT to apply." } else { "ChatGPT: removed Talk to Me in Open in. Restart ChatGPT to apply." }
+}

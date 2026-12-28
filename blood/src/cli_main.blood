@@ -1,77 +1,580 @@
 /// Blood version of the `talktome` CLI (headless server + client commands).
 namespace talktome_cli
 
+const usage: str = """
+Usage: talktome [options] [TEXT | FILE.md | FILE.txt]
+       some-command | talktome [options]
+       talktome <command> [args]
+
+Speak text or a Markdown, text or .env file. Without TEXT or FILE, reads stdin.
+
+Commands:
+  speak [options] [TEXT]  for agents: say TEXT (or stdin) as a message.
+  serve [--port N]        run the server in the foreground
+  stop, pause, resume, toggle, next, previous, skip
+  status                  player state
+  jobs                    current, queued and recent jobs
+  history clear           forget saved history
+  voices                  voices of the active model
+  models [download|use|remove|cancel ID]
+  config [set KEY VALUE]
+  pair [approve|deny ID | forget ORIGIN]
+  install|uninstall TARGET
+  integrations [--json]
+  answer yes|no
+  report
+  hook claude|codex|opencode
+  help
+"""
+
 fn eprint(line: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(line)
 }
 
-fn print_line(line: str) needs { std.sys.Stdio } {
-    let out = line.clone()
-    out.push("\n")
-    let b: [u8] = out
+fn out_text(s: str) needs { std.sys.Stdio } {
+    let b: [u8] = s
     let _ok: bool = try { std.sys.Stdio.write_out(b)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn out_line(s: str) needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.with_capacity(s.len + 1u64)
+    b.push_str(s)
+    b.push_byte(10u8)
+    let x: [u8] = b.view_of()
+    let _ok: bool = try { std.sys.Stdio.write_out(x)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn cli_fail(msg: str) -> talk_host.ClientError {
+    talk_host.ClientError { msg: msg.clone() }
+}
+
+fn join_space_words(words: Vec<str>) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..words.len() {
+        if i > 0u64 { b.push_byte(32u8) }
+        b.push_str(words[i])
+    }
+    b.into_str() ?? ""
+}
+
+fn decode_opt<T: std.Json>(text: str) -> Option<T> {
+    let got: Option<T> = try { .Some(std.json.decode<T>(text)?) } catch { std.json.Bad { .. } => .None }
+    got
+}
+
+fn parse_policy(s: str) -> Option<talk_core.Policy> {
+    if s == "queue" { .Some(.Queue) }
+    else if s == "interrupt" { .Some(.Interrupt) }
+    else if s == "replace" { .Some(.Replace) }
+    else if s == "drop_if_busy" { .Some(.DropIfBusy) }
+    else { .None }
+}
+
+fn parse_port_text(s: str) -> Option<u16> {
+    match talk_host.parse_u64_text(s) {
+        .Some(v) => if v > 0u64 && v <= 65535u64 { .Some(v.to_u16()) } else { .None },
+        .None => .None
+    }
+}
+
+fn print_player_body(p: talk_host.PlayerBody) needs { std.sys.Stdio } {
+    match p.job {
+        .Some(j) => {
+            let sep = if p.label.len > 0u64 { " · " } else { "" }
+            let idx = if p.index + 1u64 < p.count { p.index + 1u64 } else { p.count }
+            out_line("${p.state}: j_${j} from ${p.app}${sep}${p.label} (sentence ${idx}/${p.count}), ${p.queued} queued")
+        }
+        .None => out_line("${p.state}, ${p.queued} queued")
+    }
+    out_line("model: ${p.model} (${p.model_state})")
+    if p.model_error.len > 0u64 { out_line("  ${p.model_error}") }
+}
+
+fn player_from_reply(reply: talk_host.HttpReply) needs { std.sys.Stdio } {
+    let p_opt: Option<talk_host.PlayerBody> = decode_opt<talk_host.PlayerBody>(reply.body)
+    match p_opt {
+        .Some(p) => print_player_body(p),
+        .None => out_line("unexpected response: ${reply.body}")
+    }
+}
+
+// ---------------------------------------------------------------- commands
+
+fn cmd_player(mut c: talk_host.CliClient, cmd: str) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let reply = talk_host.authorized_request(mut c, "POST", "/v1/player/${cmd}", .Some("{}"))?
+    player_from_reply(reply)
+}
+
+fn cmd_status(mut c: talk_host.CliClient) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let reply = talk_host.authorized_request(mut c, "GET", "/v1/player", .None)?
+    player_from_reply(reply)
+}
+
+fn cmd_jobs(mut c: talk_host.CliClient) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let reply = talk_host.authorized_request(mut c, "GET", "/v1/jobs", .None)?
+    let list_opt: Option<talk_host.JobListBody> = decode_opt<talk_host.JobListBody>(reply.body)
+    let list = match list_opt {
+        .Some(v) => v,
+        .None => fail cli_fail("unexpected response: ${reply.body}")
+    }
+    if list.jobs.len() == 0u64 { out_line("no jobs"); return }
+    for i in 0..list.jobs.len() {
+        let j = list.jobs[i]
+        let preview = talk_core.utf8_prefix(j.preview, 60u64)
+        let dots = if j.preview.len > 60u64 { "…" } else { "" }
+        out_line("j_${j.id} ${j.state} ${j.app} ${j.chunks} sentences  ${preview}${dots}")
+    }
+}
+
+fn cmd_voices(mut c: talk_host.CliClient) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let reply = talk_host.authorized_request(mut c, "GET", "/v1/voices", .None)?
+    let list_opt: Option<talk_host.VoiceListBody> = decode_opt<talk_host.VoiceListBody>(reply.body)
+    let list = match list_opt {
+        .Some(v) => v,
+        .None => fail cli_fail("unexpected response: ${reply.body}")
+    }
+    out_line("${list.model}: ${list.voices.len()} English voices")
+    for i in 0..list.voices.len() {
+        let v = list.voices[i]
+        let def = if v.default { "  (default)" } else { "" }
+        out_line("  ${v.name}  ${v.accent}  ${v.gender}${def}")
+    }
+}
+
+fn models_fetch(mut c: talk_host.CliClient) -> Vec<talk_host.ModelInfoBody> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let reply = talk_host.authorized_request(mut c, "GET", "/v1/models", .None)?
+    let list_opt: Option<talk_host.ModelListBody> = decode_opt<talk_host.ModelListBody>(reply.body)
+    match list_opt {
+        .Some(v) => v.models,
+        .None => fail cli_fail("unexpected response: ${reply.body}")
+    }
+}
+
+fn cmd_models(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    if rest.len() == 0u64 {
+        let models = models_fetch(mut c)?
+        for i in 0..models.len() {
+            let m = models[i]
+            let star = if m.active { "*" } else { " " }
+            let st = if m.installed { "installed" } else { "not installed" }
+            let rec = if m.recommended { "  (recommended)" } else { "" }
+            let mb = m.size / 1_000_000u64
+            out_line("${star} ${m.id} ${st} ${mb} MB  ${m.description}${rec}")
+        }
+        return
+    }
+    let sub = rest[0]
+    if rest.len() < 2u64 { fail cli_fail("usage: talktome models ${sub} ID") }
+    let id = rest[1]
+    if sub == "download" {
+        let _ = talk_host.authorized_request(mut c, "POST", "/v1/models/${id}/download", .Some("{}"))?
+        let last_pct: i64 = -1i64
+        loop {
+            std.sys.Clock.sleep(std.time.millis(500))
+            let models = models_fetch(mut c)?
+            let mut_row: Option<talk_host.ModelInfoBody> = .None
+            for k in 0..models.len() {
+                if models[k].id == id { mut_row = .Some(talk_host.clone_model_info(models[k])) }
+            }
+            let row = match mut_row { .Some(v) => v, .None => fail cli_fail("unknown model ${id}") }
+            let d_opt = row.download
+            match d_opt {
+                .Some(d) => {
+                    let pct: i64 = if d.total > 0u64 { (d.done * 100u64 / d.total).to_i64() } else { 0i64 }
+                    if pct != last_pct {
+                        if pct % 10i64 == 0i64 { out_line("${id}: ${pct}%") }
+                        last_pct = pct
+                    }
+                    if !d.active {
+                        if d.error.len > 0u64 { fail cli_fail("download failed: ${d.error}") }
+                        out_line("${id} installed and verified")
+                        return
+                    }
+                }
+                .None => continue
+            }
+        }
+    } else if sub == "use" {
+        let reply = talk_host.authorized_request(mut c, "POST", "/v1/models/${id}/activate", .Some("{}"))?
+        let u_opt: Option<UsedFor> = decode_opt<UsedFor>(reply.body)
+        let used = match u_opt { .Some(u) => match u.used_for { .Some(v) => v, .None => "voice".clone() }, .None => "voice".clone() }
+        if used == "briefing" { out_line("briefings now summarize with ${id} (local)") }
+        else if used == "listening" { out_line("answers are now recognized with ${id}") }
+        else { out_line("active voice model: ${id}") }
+    } else if sub == "remove" {
+        let _ = talk_host.authorized_request(mut c, "DELETE", "/v1/models/${id}", .None)?
+        out_line("removed ${id}")
+    } else if sub == "cancel" {
+        let _ = talk_host.authorized_request(mut c, "POST", "/v1/models/${id}/cancel", .Some("{}"))?
+    } else {
+        fail cli_fail("unknown models command ${sub}")
+    }
+}
+
+@derive(std.Json)
+struct UsedFor {
+    used_for: Option<str> = .None
+}
+
+fn cmd_config(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    if rest.len() == 0u64 {
+        let reply = talk_host.authorized_request(mut c, "GET", "/v1/settings", .None)?
+        out_line(reply.body)
+        return
+    }
+    if rest[0] == "set" && rest.len() == 3u64 {
+        let key = rest[1]
+        let value = rest[2]
+        let numeric = key == "speed" || key == "idle_unload_minutes" || key == "dedupe_seconds"
+        let key_json = std.json.encode<str>(key)
+        let payload = if numeric { "{\"${key}\":${value}}" } else { "{\"${key}\":${std.json.encode<str>(value)}}" }
+        let reply = talk_host.authorized_request(mut c, "PATCH", "/v1/settings", .Some(payload))?
+        out_line(reply.body)
+        return
+    }
+    fail cli_fail("usage: talktome config [set KEY VALUE]")
+}
+
+fn cmd_pair(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    if rest.len() == 0u64 {
+        let reply = talk_host.authorized_request(mut c, "GET", "/v1/pair", .None)?
+        let list_opt: Option<talk_host.PairListBody> = decode_opt<talk_host.PairListBody>(reply.body)
+        let list = match list_opt { .Some(v) => v, .None => fail cli_fail("unexpected response: ${reply.body}") }
+        if list.pending.len() == 0u64 { out_line("no pairing requests") }
+        for i in 0..list.pending.len() {
+            let p = list.pending[i]
+            out_line("request ${p.id}: code ${p.code} from ${p.origin}")
+        }
+        for i in 0..list.paired.len() {
+            out_line("paired: ${list.paired[i]}")
+        }
+        return
+    }
+    if (rest[0] == "approve" || rest[0] == "deny") && rest.len() == 2u64 {
+        let _ = talk_host.authorized_request(mut c, "POST", "/v1/pair/${rest[1]}/${rest[0]}", .Some("{}"))?
+        let verb = if rest[0] == "approve" { "approved" } else { "denied" }
+        out_line("${verb} request ${rest[1]}")
+        return
+    }
+    if rest[0] == "forget" && rest.len() == 2u64 {
+        let body = std.json.encode<talk_host.ForgetBody>(talk_host.ForgetBody { origin: rest[1].clone() })
+        let _ = talk_host.authorized_request(mut c, "POST", "/v1/pair/forget", .Some(body))?
+        out_line("unpaired ${rest[1]}")
+        return
+    }
+    fail cli_fail("usage: talktome pair [approve|deny ID | forget ORIGIN]")
+}
+
+fn cmd_answer(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    if rest.len() != 1u64 || (rest[0] != "yes" && rest[0] != "no") {
+        fail cli_fail("usage: talktome answer yes|no")
+    }
+    talk_host.ensure_server(mut c)?
+    let body = if rest[0] == "yes" { "{\"answer\":\"yes\"}" } else { "{\"answer\":\"no\"}" }
+    let reply_opt = talk_host.http_request(c.port, "POST", "/v1/briefing/answer", .Some(body), c.token)
+    let reply = match reply_opt { .Some(v) => v, .None => fail cli_fail("cannot reach the server") }
+    if reply.status == 409u16 { out_line("no question is waiting"); return }
+    if reply.status >= 300u16 {
+        let msg = talk_host.error_message_from_body(reply.body) ?? reply.body
+        fail cli_fail(msg)
+    }
+    if rest[0] == "yes" { out_line("reading the full report") } else { out_line("skipped") }
+}
+
+@derive(std.Json)
+struct SpeakReply {
+    job_id: Option<str> = .None
+    chunks: u64 = 0u64
+    position: u64 = 0u64
+    dropped: Option<str> = .None
+    summarizing: bool = false
+}
+
+fn wait_for_job(mut c: talk_host.CliClient, id: str) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let want = match talk_host.parse_job_id(id) { .Some(v) => v, .None => return }
+    let path = "/v1/jobs/${want}"
+    let unreadable: u32 = 0u32
+    loop {
+        std.sys.Clock.sleep(std.time.millis(300))
+        let reply_opt = talk_host.http_request(c.port, "GET", path, .None, c.token)
+        let reply = match reply_opt { .Some(v) => v, .None => fail cli_fail("lost the server while waiting for ${id}") }
+        if reply.status == 404u16 { return }
+        if reply.status >= 300u16 {
+            let msg = talk_host.error_message_from_body(reply.body) ?? reply.body
+            fail cli_fail(msg)
+        }
+        let d_opt: Option<talk_host.JobDetailBody> = decode_opt<talk_host.JobDetailBody>(reply.body)
+        let d = match d_opt {
+            .Some(v) => v,
+            .None => {
+                unreadable += 1u32
+                if unreadable > 20u32 { fail cli_fail("unexpected response: ${reply.body}") }
+                continue
+            }
+        }
+        if d.job.state != "queued" && d.job.state != "playing" {
+            if d.job.state != "done" { out_line("${id}: ${d.job.state}") }
+            return
+        }
+    }
+}
+
+fn speak_cmd(mut c: talk_host.CliClient, args: Vec<str>, message: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let voice: Option<str> = .None
+    let speed: Option<f32> = .None
+    let policy_override: Option<talk_core.Policy> = .None
+    let app = "cli".clone()
+    let label = "".clone()
+    let session = "".clone()
+    let plain = false
+    let file_only = false
+    let wait = false
+    let words = Vec.new<str>()
+    let options = true
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        let has_val = i + 1u64 < args.len()
+        if !options {
+            words.push(a.clone())
+        } else if a == "--" {
+            options = false
+        } else if message && a == "--interrupt" {
+            policy_override = .Some(.Interrupt)
+        } else if (a == "-v" || a == "--voice") && has_val {
+            i += 1u64
+            voice = .Some(args[i].clone())
+        } else if (a == "-s" || a == "--speed") && has_val {
+            i += 1u64
+            let parsed: Option<f32> = try { .Some(std.num.parse_f32(args[i])?) } catch { std.Malformed { .. } => .None }
+            match parsed {
+                .Some(v) => { speed = .Some(v) },
+                .None => fail cli_fail("bad speed: ${args[i]}")
+            }
+        } else if (a == "-p" || a == "--policy") && has_val {
+            i += 1u64
+            match parse_policy(args[i]) {
+                .Some(v) => { policy_override = .Some(v) },
+                .None => fail cli_fail("unknown policy: ${args[i]}")
+            }
+        } else if a == "--app" && has_val {
+            i += 1u64
+            app = args[i].clone()
+        } else if a == "--label" && has_val {
+            i += 1u64
+            label = args[i].clone()
+        } else if a == "--session" && has_val {
+            i += 1u64
+            session = args[i].clone()
+        } else if a == "--text" {
+            plain = true
+        } else if !message && a == "--file" && has_val {
+            file_only = true
+            i += 1u64
+            words.push(args[i].clone())
+        } else if a == "-w" || a == "--wait" {
+            wait = true
+        } else if a.len > 1u64 && a.byte(0u64) == 45u8 {
+            fail cli_fail("unknown option ${a} (see talktome help)")
+        } else {
+            words.push(a.clone())
+        }
+        i += 1u64
+    }
+    let is_file = !message && words.len() == 1u64 && talk_host.format_for_path(words[0]) is .Some
+    if file_only && !is_file { fail cli_fail("choose one Markdown, text or .env file") }
+    let src_app = if is_file && app == "cli" { "file".clone() } else { app }
+    let src = talk_core.Source { app: src_app, label, session }
+    let payload = ""
+    let path = "/v1/speak"
+    if is_file {
+        let file = words[0]
+        let abs_res: Option<str> = if file.len > 0u64 && file.byte(0u64) == 47u8 {
+            .Some(file.clone())
+        } else {
+            let r: Option<str> = try { .Some(std.sys.Fs.resolve(file)?) } catch { std.sys.IoError { .. } => .None }
+            r
+        }
+        let abs = match abs_res { .Some(v) => v, .None => fail cli_fail("cannot read ${file}") }
+        let p: talk_core.Policy = match policy_override { .Some(v) => v, .None => talk_core.Policy.Interrupt }
+        payload = std.json.encode<talk_host.FileBody>(talk_host.FileBody { path: abs, voice, speed, policy: p, source: src })
+        path = "/v1/speak/file"
+    } else {
+        let text = if words.len() > 0u64 {
+            join_space_words(words)
+        } else {
+            let stat_opt = std.sys.Stdio.stdin_stat()
+            let is_tty = match stat_opt { .Some(st) => (st.mode & 0o170000u16) == 0o020000u16, .None => false }
+            if is_tty { out_text(usage); return }
+            let bytes_opt: Option<std.bytes.Bytes> = try { .Some(std.sys.Stdio.read_all_bytes(4u64 << 20u64)?) } catch { std.sys.IoError { .. } => .None }
+            match bytes_opt {
+                .Some(b) => std.text.from_utf8_lossy(b.view_of()),
+                .None => fail cli_fail("cannot read stdin")
+            }
+        }
+        if message && text.trim().len() == 0u64 { fail cli_fail("nothing to say") }
+        let default_policy: talk_core.Policy = if message { .Queue } else if words.len() > 0u64 { .Interrupt } else { .Queue }
+        let p = match policy_override { .Some(v) => v, .None => default_policy }
+        let fmt: talk_core.Format = if plain { .Text } else { .Markdown }
+        let kind: talk_core.Kind = if message { .Message } else { .Read }
+        let body = talk_host.SpeakBody {
+            kind,
+            text: .Some(text),
+            chunks: .None,
+            format: fmt,
+            source: src,
+            voice,
+            speed: match speed { .Some(f) => .Some(f), .None => .None },
+            policy: p,
+        }
+        payload = std.json.encode<talk_host.SpeakBody>(body)
+        path = "/v1/speak"
+    }
+    let reply = talk_host.authorized_request(mut c, "POST", path, .Some(payload))?
+    let r_opt: Option<SpeakReply> = decode_opt<SpeakReply>(reply.body)
+    let r = match r_opt { .Some(v) => v, .None => SpeakReply {} }
+    match r.dropped {
+        .Some(reason) => {
+            if file_only { fail cli_fail("not queued: ${reason}") }
+            out_line("not queued: ${reason}")
+            return
+        }
+        .None => {}
+    }
+    if r.summarizing { out_line("summarizing for a briefing"); return }
+    let id = match r.job_id { .Some(v) => v, .None => fail cli_fail("unexpected response: ${reply.body}") }
+    if !wait {
+        if r.position == 0u64 {
+            out_line("speaking ${id} (${r.chunks} sentences)")
+        } else {
+            out_line("queued ${id} (${r.chunks} sentences, position ${r.position})")
+        }
+        return
+    }
+    wait_for_job(mut c, id)?
+}
+
+fn cmd_install(mut c: talk_host.CliClient, rest: Vec<str>, install: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    if rest.len() == 0u64 {
+        fail cli_fail("usage: talktome ${if install { "install" } else { "uninstall" }} chatgpt|claude|codex|opencode|herdr")
+    }
+    let target = rest[0]
+    if target == "chatgpt" {
+        let msg = talk_host.install_chatgpt(install)?
+        out_line(msg)
+        return
+    }
+    fail cli_fail("unknown target ${target}")
+}
+
+fn serve_cmd(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Stdio, talk_host.EngineShim, talk_host.HostBridge, std.os.Libc } {
+    let init_opt = talk_host.create_host(true, .None)
+    let init = match init_opt {
+        .Some(v) => v,
+        .None => { eprint("talktome: could not load settings or token"); return 1u8 }
+    }
+    let h = init.handle
+    let port_base = talk_host.host_port(h)
+    let port_override: Option<u16> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        if args[i] == "--port" && i + 1u64 < args.len() {
+            match parse_port_text(args[i + 1u64]) {
+                .Some(v) => { port_override = .Some(v) },
+                .None => { eprint("talktome: bad port"); return 1u8 }
+            }
+            i += 2u64
+            continue
+        }
+        i += 1u64
+    }
+    let sh = h.state_shared()
+    std.sync.Shared.with_mutex(sh) { mut st => st.allow_shutdown = true }
+    std.sync.Shared.release_mutex(move sh)
+    let use_port = match port_override { .Some(v) => v, .None => port_base }
+    if !talk_host.start_engine(h) { eprint("talktome: could not start engine worker"); return 1u8 }
+    if !talk_host.start_server(h, use_port) { eprint("talktome: a server is already running on port ${use_port}"); return 1u8 }
+    loop {
+        std.sys.Clock.sleep(std.time.millis(1000))
+        let sh2 = h.state_shared()
+        let down = std.sync.Shared.with_mutex(sh2) { mut st => st.shutdown }
+        std.sync.Shared.release_mutex(move sh2)
+        if down { break }
+    }
+    0u8
+}
+
+fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { talk_host.ClientError } {
+    let cmd = if args.len() > 0u64 { args[0] } else { "" }
+    let rest = Vec.new<str>()
+    for i in 1..args.len() { rest.push(args[i].clone()) }
+    if cmd == "help" || cmd == "--help" || cmd == "-h" { out_text(usage); return 0u8 }
+    if cmd == "serve" {
+        // serve is handled before run; keep fallback
+        fail cli_fail("serve must run directly")
+    }
+    let c_opt = talk_host.client_from_env()
+    let mut_c = match c_opt { .Some(v) => v, .None => fail cli_fail("cannot load Talk to Me settings") }
+    if cmd == "stop" || cmd == "pause" || cmd == "resume" || cmd == "toggle" || cmd == "next" || cmd == "previous" || cmd == "skip" {
+        cmd_player(mut mut_c, cmd)?
+        return 0u8
+    }
+    if cmd == "status" { cmd_status(mut mut_c)?; return 0u8 }
+    if cmd == "jobs" { cmd_jobs(mut mut_c)?; return 0u8 }
+    if cmd == "voices" { cmd_voices(mut mut_c)?; return 0u8 }
+    if cmd == "models" { cmd_models(mut mut_c, rest)?; return 0u8 }
+    if cmd == "config" { cmd_config(mut mut_c, rest)?; return 0u8 }
+    if cmd == "pair" { cmd_pair(mut mut_c, rest)?; return 0u8 }
+    if cmd == "answer" { cmd_answer(mut mut_c, rest)?; return 0u8 }
+    if cmd == "report" {
+        let _ = talk_host.authorized_request(mut mut_c, "POST", "/v1/briefing/last", .Some("{}"))?
+        out_line("reading the last full report")
+        return 0u8
+    }
+    if cmd == "history" && rest.len() == 1u64 && rest[0] == "clear" {
+        let _ = talk_host.authorized_request(mut mut_c, "DELETE", "/v1/history", .None)?
+        out_line("history cleared")
+        return 0u8
+    }
+    if cmd == "speak" { speak_cmd(mut mut_c, rest, true)?; return 0u8 }
+    if cmd == "mcp" {
+        fail cli_fail("the MCP server was replaced by `talktome speak`; run `talktome install claude` to update the plugin")
+    }
+    if cmd == "install" { cmd_install(mut mut_c, rest, true)?; return 0u8 }
+    if cmd == "uninstall" { cmd_install(mut mut_c, rest, false)?; return 0u8 }
+    if cmd == "hook" {
+        out_line("hook not ported yet")
+        return 0u8
+    }
+    if cmd == "integrations" {
+        out_line("integrations not ported yet")
+        return 0u8
+    }
+    speak_cmd(mut mut_c, args, false)?
+    0u8
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.Threads.Live, talk_host.EngineShim, talk_host.HostBridge, std.os.Libc, std.os.Argv } {
         let all = std.os.args()
+        let start = if all.len() > 0u64 {
+            let argv0_opt = std.os.argv0_bytes()
+            let argv0 = match argv0_opt { .Some(b) => std.text.from_utf8_lossy(b.view_of()), .None => "".clone() }
+            if argv0.len > 0u64 && all[0] == argv0 { 1u64 } else { 0u64 }
+        } else { 0u64 }
         let args = Vec.new<str>()
-        let start = if all.len() > 1u64 && all[0].ends_with("talktome_cli") || (all.len() > 0u64 && all[0].contains("/")) { 1u64 } else { 0u64 }
         for i in start..all.len() { args.push(all[i].clone()) }
-        let cmd = if args.len() > 0u64 { args[0] } else { "" }
-        if cmd == "serve" {
-            let init_opt = talk_host.create_host(true, .None)
-            let init = match init_opt {
-                .Some(v) => v,
-                .None => { eprint("talktome: could not load settings or token"); return 1u8 }
-            }
-            let h = init.handle
-            let port_base_opt = talk_host.get_paths(h)
-            let port_base = match port_base_opt {
-                .Some(_) => talk_host.host_port(h),
-                .None => 9932u16
-            }
-            let port = port_base
-            let port_override: Option<u16> = .None
-            let mut_i: u64 = 1u64
-            while mut_i < args.len() {
-                if args[mut_i] == "--port" && mut_i + 1u64 < args.len() {
-                    let p = parse_port(args[mut_i + 1u64])
-                    mut_i += 2u64
-                    match p {
-                        .Some(v) => { port_override = .Some(v) },
-                        .None => { eprint("talktome: bad port"); return 1u8 }
-                    }
-                    continue
-                }
-                mut_i += 1u64
-            }
-            let sh = h.state_shared()
-            std.sync.Shared.with_mutex(sh) { mut st => { st.allow_shutdown = true } }
-            std.sync.Shared.release_mutex(move sh)
-            let use_port = match port_override { .Some(v) => v, .None => port }
-            if !talk_host.start_engine(h) { eprint("talktome: could not start engine worker"); return 1u8 }
-            if !talk_host.start_server(h, use_port) {
-                eprint("talktome: a server is already running on port ${use_port}")
+        if args.len() > 0u64 && args[0] == "serve" {
+            return serve_cmd(args)
+        }
+        let code: u8 = try {
+            run(args)?
+        } catch {
+            talk_host.ClientError { msg } => {
+                eprint("talktome: ${msg}")
                 return 1u8
             }
-            loop {
-                std.sys.Clock.sleep(std.time.millis(1000))
-                let sh2 = h.state_shared()
-                let down = std.sync.Shared.with_mutex(sh2) { mut st => st.shutdown }
-                std.sync.Shared.release_mutex(move sh2)
-                if down { break }
-            }
-            return 0u8
         }
-        eprint("talktome: Blood CLI not complete yet")
-        2u8
-    }
-}
-
-priv fn parse_port(s: str) -> Option<u16> {
-    match talk_host.parse_u64_text(s) {
-        .Some(v) => if v > 0u64 && v <= 65535u64 { .Some(v.to_u16()) } else { .None },
-        .None => .None
+        code
     }
 }

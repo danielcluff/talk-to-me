@@ -160,6 +160,9 @@ static void btm_app_open_files(id self, SEL _cmd, NSApplication *app, NSArray *f
 }
 
 int32_t btm_platform_init(void) {
+    // Called before the first window opens: create NSApp now so the Services
+    // provider is in place before UiShell finishes launching the application.
+    if (!NSApp) [NSApplication sharedApplication];
     Class delegateClass = NSClassFromString(@"UiAppDelegate");
     if (delegateClass) {
         class_addMethod(delegateClass, @selector(application:openURLs:), (IMP)btm_app_open_urls, "v@:@@");

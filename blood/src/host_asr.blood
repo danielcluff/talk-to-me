@@ -31,8 +31,16 @@ fn strip_asr_prefix(text: str) -> str {
     let i: u64 = 0u64
     let needle = "<asr_text>"
     while i + needle.len <= t.len {
-        let sub = t[i..i + needle.len]
-        if sub == needle { found = .Some(i) }
+        let matches = true
+        let k: u64 = 0u64
+        while k < needle.len {
+            if t.byte(i + k) != needle.byte(k) {
+                matches = false
+                break
+            }
+            k += 1u64
+        }
+        if matches { found = .Some(i) }
         i += 1u64
     }
     match found {

@@ -1,0 +1,15 @@
+namespace talk_host
+
+test "strip_asr_prefix handles non-ASCII transcription text" {
+    assert strip_asr_prefix("<asr_text>Yes, please.") == "Yes, please."
+    assert strip_asr_prefix("No thanks.") == "No thanks."
+    assert strip_asr_prefix("<asr_text>“Yes” — café.") == "“Yes” — café."
+    assert strip_asr_prefix("Café 😀 <asr_text> okay") == " okay"
+    assert trim_answer_text("  “Yes” — café. \n") == "“Yes” — café."
+}
+
+test "strip_asr_prefix leaves replacement characters intact" {
+    let raw = std.text.from_utf8_lossy([0xFFu8, 0xFEu8])
+    assert strip_asr_prefix(raw) == raw
+    assert strip_asr_prefix("<asr_text>") == ""
+}

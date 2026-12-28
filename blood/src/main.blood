@@ -2413,7 +2413,7 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
                     ui.kit.button(mut v, "goto_models", "Go to Models", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Models))
                 })
             } else {
-                v.row("local_row", ui.Box.hug(), { mut v =>
+                v.row("local_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
                     v.text("local_label", "Model", muted_st)
                     v.space()
                     let sel = summary_choice_index(s, b.model)
@@ -2449,7 +2449,7 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
         v.text("heading", "Answering", heading_st)
         ui.kit.switch(mut v, "listen", "Listen for “yes” or “no” after the question", b.listen, Msg.BriefListen(!b.listen), .Dark)
         stepper(mut v, "listen_secs", "Listen window", "${b.listen_seconds} s", Msg.BriefListenSeconds(-1), Msg.BriefListenSeconds(1), t)
-        v.row("rec_row", ui.Box.hug(), { mut v =>
+        v.row("rec_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
             v.text("label", "Recognizer", muted_st)
             v.space()
             let opts: Vec<str> = ["Apple, on this Mac (no download)"]
@@ -3216,6 +3216,7 @@ pub fn main() -> u8 {
             if !has_installed_voice(state) { state.page = .Models }
         }
 
+        let _ = Bridge.btm_platform_init()
         let sh = ui.Window.open(1040.0, 720.0, "Talk to Me", .Dark, ui.SurfaceMode.Standard { start_hidden: true })
         if !sh.is_open() {
             talk_host.app_flush_exit(state.host)
@@ -3223,7 +3224,6 @@ pub fn main() -> u8 {
             return 2u8
         }
         let _ = sh.set_min_size(860.0, 560.0)
-        let _ = Bridge.btm_platform_init()
         let _ = Bridge.btm_status_init()
         init_hotkeys(mut state)
         let wake: Option<ui.FdWake> = sh.watch_fd(Bridge.btm_wake_fd(), 0u32)

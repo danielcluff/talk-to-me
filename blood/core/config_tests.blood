@@ -96,3 +96,13 @@ test "source display names" {
     assert source_name("mcp") == "Agent"
     assert source_name("custom") == "custom"
 }
+
+test "clone_settings deep copies strings and collections" {
+    let a = settings_from_json("{\"voice\":\"af_heart\",\"paired_origins\":[\"https://x\"],\"dictionary\":[{\"from\":\"A\",\"to\":\"B\"}],\"sources\":{\"codex\":{\"voice\":\"am\"}},\"briefing\":{\"yes_words\":[\"y\"]}}")
+    let b = clone_settings(a)
+    assert b.voice == "af_heart" && b.paired_origins[0] == "https://x"
+    assert b.dictionary[0].from == "A" && b.briefing.yes_words[0] == "y"
+    let codex = b.sources.get("codex")?
+    assert codex.voice == "am"
+    assert settings_to_json(a) == settings_to_json(b)
+}

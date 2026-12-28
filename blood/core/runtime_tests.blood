@@ -1,0 +1,400 @@
+namespace talk_core
+
+priv fn test_paths() -> Paths {
+    Paths {
+        root: "/tmp/talk-core-test",
+        settings: "/tmp/talk-core-test/settings.json",
+        token: "/tmp/talk-core-test/token",
+        models: "/tmp/talk-core-test/models",
+        logs: "/tmp/talk-core-test/logs",
+    }
+}
+
+priv fn test_runtime(move s: Settings) -> Runtime fails { std.json.Bad } {
+    Runtime.new(move test_paths(), move s)?
+}
+
+priv fn cur(r: Runtime) -> Job {
+    match r.current {
+        .Some(c) => clone_job(c),
+        .None => Job {}
+    }
+}
+
+priv fn speak_ok(mut r: Runtime, req: SpeakRequest) -> (u64, u64, u64) {
+    let res: SpeakResult = r.speak(req) ?? SpeakResult.Dropped { reason: "test error".clone() }
+    match res {
+        .Queued { id, chunks, position } => (id, chunks, position),
+        .Summarizing => { assert false; (0u64, 0u64, 0u64) }
+        .Dropped { .. } => { assert false; (0u64, 0u64, 0u64) }
+    }
+}
+
+priv fn must_work(r: Runtime) -> SynthWork {
+    match r.next_work() {
+        .Some(w) => w,
+        .None => { assert false; SynthWork { job: 0u64, index: 0u64, text: "", voice: "", speed: 1.0 } }
+    }
+}
+
+test "speak builds markdown blocks, queues jobs and emits events" {
+    let s = Settings {}
+    s.dedupe_seconds = 30u32
+    let r = test_runtime(move s)?
+    r.set_clock(1000i64, 100i64)
+    let (id1, n1, p1) = speak_ok(mut r, SpeakRequest { text: .Some("# Hi\n\nHello **world**.") })
+    assert id1 == 1u64 && n1 == 2u64 && p1 == 0u64
+    let j1 = cur(r)
+    assert r.current is .Some
+    assert j1.id == 1u64 && j1.chunks.len() == 2u64
+    assert r.pending.len() == 0u64
+    assert j1.chunks[0].text == "Hi."
+    assert j1.chunks[1].text == "Hello world."
+    assert j1.chunks[1].pause_after_ms == 250u32
+    assert j1.preview == "Hi."
+    assert j1.hash != 0u64
+    let ev = r.events_after(0u64, 10u64)
+    assert ev.len() == 2u64
+    assert ev[0].kind is .JobQueued && ev[0].job == 1u64 && ev[0].count == 2u32 && ev[0].seq == 1u64
+    assert ev[1].kind is .JobStarted && ev[1].job == 1u64 && ev[1].count == 2u32
+
+    let (id2, n2, p2) = speak_ok(mut r, SpeakRequest { text: .Some("Second.") })
+    assert id2 == 2u64 && n2 == 1u64 && p2 == 1u64
+    assert r.pending.len() == 1u64 && r.pending[0].id == 2u64
+    assert cur(r).id == 1u64
+    let views = r.job_views()
+    assert views.len() == 2u64
+    assert views[0].id == 1u64 && views[0].state is .Playing && views[0].index == .Some(0u64)
+    assert views[1].id == 2u64 && views[1].state is .Queued
+
+    let dup: SpeakResult = r.speak(SpeakRequest { text: .Some("Second.") }) ?? SpeakResult.Dropped { reason: "".clone() }
+    match dup {
+        .Dropped { reason } => assert reason == "duplicate",
+        _ => assert false
+    }
+    let (id3, _, p3) = speak_ok(mut r, SpeakRequest { text: .Some("Now."), policy: .Interrupt })
+    assert id3 == 3u64 && p3 == 0u64
+    assert cur(r).id == 3u64
+    assert r.pending.len() == 1u64 && r.pending[0].id == 2u64
+    assert r.history.len() == 1u64
+    assert r.history[0].id == 1u64 && r.history[0].state is .Interrupted
+}
+
+test "pull plays PCM, gaps, pauses, advances and records history" {
+    let s = Settings {}
+    s.dedupe_seconds = 0u32
+    let r = test_runtime(move s)?
+    r.set_clock(1234i64, 500i64)
+    let (id1, n1, _) = speak_ok(mut r, SpeakRequest { text: .Some("# Hi\n\nHello **world**.") })
+    assert id1 == 1u64 && n1 == 2u64
+    let voices = Vec.new<str>()
+    voices.push("af_heart".clone())
+    r.model_load_started("kokoro")
+    r.model_load_ok(10u32, 1u32, move voices)
+    assert r.load_state is .Loaded
+    let w1 = must_work(r)
+    assert w1.job == 1u64 && w1.index == 0u64 && w1.text == "Hi." && w1.voice == "af_heart" && w1.speed == 1.0
+    let pcm1 = Vec.new<f32>()
+    pcm1.push(1.0)
+    pcm1.push(2.0)
+    pcm1.push(3.0)
+    assert r.store_audio(1u64, 0u64, move pcm1)
+    let w2 = must_work(r)
+    assert w2.job == 1u64 && w2.index == 1u64 && w2.text == "Hello world."
+    let pcm2 = Vec.new<f32>()
+    pcm2.push(4.0)
+    pcm2.push(5.0)
+    assert r.store_audio(1u64, 1u64, move pcm2)
+    let out: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let n = r.pull(mut out, 10u64)
+    assert n == 9u64
+    assert out[0] == 1.0 && out[1] == 2.0 && out[2] == 3.0
+    assert out[3] == 0.0 && out[4] == 0.0
+    assert out[5] == 4.0 && out[6] == 5.0 && out[7] == 0.0 && out[8] == 0.0
+    assert out[9] == 0.0
+    assert r.current is .None
+    assert r.history.len() == 1u64
+    let h = r.history[0]
+    assert h.id == 1u64 && h.state is .Done && h.chunks == 2u32
+    assert h.text == "Hi.\n\nHello world."
+    assert h.finished_ms == 1234i64
+    let ev = r.events_after(2u64, 20u64)
+    assert ev.len() >= 3u64
+    let write_res = r.take_history_write() ?? HistoryWrite { gen: 0u64, json: "".clone() }
+    assert write_res.gen == 0u64
+    assert write_res.json.contains("\"id\":1")
+    assert write_res.json.contains("\"state\":\"done\"")
+    assert write_res.json.contains("\"text\":\"Hi.\\n\\nHello world.\"")
+    assert r.take_history_write() is .None
+
+    let r2 = test_runtime(move Settings {})?
+    r2.load_history_json(write_res.json)
+    assert r2.history.len() == 1u64
+    assert r2.history[0].text == "Hi.\n\nHello world."
+    let views = r2.job_views()
+    assert views.len() == 1u64 && views[0].state is .Done && views[0].has_text && views[0].finished_ms == .Some(1234i64)
+    assert r2.next_id == 2u64
+    match r2.job_detail(1u64) {
+        .Some(d) => {
+            assert d.text == "Hi.\n\nHello world." && d.view.id == 1u64
+        }
+        .None => assert false
+    }
+    let clear = r2.clear_history()
+    assert clear.gen == 1u64 && clear.json == "[]"
+    assert r2.history.len() == 0u64
+}
+
+test "source mute, announcement, voice and end notice" {
+    let s = Settings {}
+    let mute = SourceSettings { enabled: false }
+    s.sources.insert("codex".clone(), mute)
+    let r = test_runtime(move s)?
+    r.set_clock(100i64, 0i64)
+    let muted: SpeakResult = r.speak(SpeakRequest { kind: .Read, text: .Some("hello"), source: Source { app: "codex" } }) ?? SpeakResult.Dropped { reason: "".clone() }
+    match muted {
+        .Dropped { reason } => assert reason == "muted",
+        _ => assert false
+    }
+    assert r.current is .None && r.events_after(0u64, 10u64).len() == 0u64
+    let patch = r.patch_settings("{\"sources\":{\"codex\":{\"enabled\":true,\"announce\":true,\"voice\":\"am_michael\"}}}")
+    assert patch is .Ok
+    let (id, _, _) = speak_ok(mut r, SpeakRequest { kind: .Read, text: .Some("hello"), source: Source { app: "codex", label: "proj" } })
+    assert id == 1u64
+    let j1 = cur(r)
+    assert j1.chunks.len() == 2u64
+    assert j1.chunks[0].text == "Codex, in proj." && j1.chunks[0].pause_after_ms == 150u32
+    assert j1.chunks[1].text == "hello."
+    assert j1.voice == "am_michael"
+    assert j1.preview == "hello."
+    let (id2, _, _) = speak_ok(mut r, SpeakRequest { kind: .Read, text: .Some("quiet"), no_announce: true, policy: .Interrupt, source: Source { app: "codex" } })
+    assert id2 == 2u64
+    let j2 = cur(r)
+    assert j2.chunks.len() == 1u64 && j2.chunks[0].text == "quiet."
+
+    // end notice after a long read, never for previews/replies/history
+    let s2 = Settings {}
+    s2.end_notice_minutes = 1u32
+    let r2 = test_runtime(move s2)?
+    r2.set_clock(100i64, 0i64)
+    let long_text = std.text.repeat("word ", 160u64)
+    let (_, n, _) = speak_ok(mut r2, SpeakRequest { kind: .Read, text: .Some(long_text.clone()) })
+    let lj = cur(r2)
+    assert n >= 2u64 && n == lj.chunks.len()
+    let last = lj.chunks.len() - 1u64
+    assert lj.chunks[last].text == "End of document."
+    let (_, n2, _) = speak_ok(mut r2, SpeakRequest { kind: .Read, text: .Some(long_text.clone()), policy: .Interrupt, source: Source { app: "preview" } })
+    let pj = cur(r2)
+    assert n2 == pj.chunks.len() && pj.chunks[n2 - 1u64].text != "End of document."
+    let (_, n3, _) = speak_ok(mut r2, SpeakRequest { kind: .Read, text: .Some(long_text.clone()), policy: .Interrupt, source: Source { app: "history" } })
+    let hj = cur(r2)
+    assert n3 == hj.chunks.len() && hj.chunks[n3 - 1u64].text != "End of document."
+    let (_, n4, _) = speak_ok(mut r2, SpeakRequest { kind: .Reply, text: .Some(long_text.clone()), policy: .Interrupt })
+    let rj = cur(r2)
+    assert n4 == rj.chunks.len() && rj.chunks[n4 - 1u64].text != "End of document."
+}
+
+test "policies: replace pending, interrupt keeps pending, drop_if_busy" {
+    let s = Settings {}
+    s.dedupe_seconds = 0u32
+    let r = test_runtime(move s)?
+    r.set_clock(10i64, 0i64)
+    let (id1, _, _) = speak_ok(mut r, SpeakRequest { text: .Some("one"), source: Source { app: "codex", session: "s1" } })
+    let (id2, _, p2) = speak_ok(mut r, SpeakRequest { text: .Some("two"), source: Source { app: "codex", session: "s1" } })
+    assert id1 == 1u64 && id2 == 2u64 && p2 == 1u64
+    let (id3, _, p3) = speak_ok(mut r, SpeakRequest { text: .Some("three"), source: Source { app: "codex", session: "s1" }, policy: .Replace })
+    assert id3 == 3u64 && p3 == 1u64
+    assert r.pending.len() == 1u64 && r.pending[0].id == 3u64
+    assert cur(r).id == 1u64
+    assert r.history.len() == 1u64 && r.history[0].id == 2u64 && r.history[0].state is .Replaced
+
+    let busy: SpeakResult = r.speak(SpeakRequest { text: .Some("busy"), policy: .DropIfBusy }) ?? SpeakResult.Dropped { reason: "".clone() }
+    match busy {
+        .Dropped { reason } => assert reason == "busy",
+        _ => assert false
+    }
+    let (id4, _, p4) = speak_ok(mut r, SpeakRequest { text: .Some("four"), policy: .Interrupt })
+    assert id4 == 4u64 && p4 == 0u64
+    assert cur(r).id == 4u64
+    assert r.pending.len() == 1u64 && r.pending[0].id == 3u64
+    assert r.history.len() == 2u64 && r.history[1].id == 1u64 && r.history[1].state is .Interrupted
+}
+
+test "transport commands and playback cursor" {
+    let s = Settings {}
+    s.dedupe_seconds = 0u32
+    let r = test_runtime(move s)?
+    r.set_clock(10i64, 100i64)
+    speak_ok(mut r, SpeakRequest { text: .Some("One. Two.") })
+    speak_ok(mut r, SpeakRequest { text: .Some("Three.") })
+    r.model_load_ok(24000u32, 1u32, Vec.new<str>())
+    assert cur(r).id == 1u64 && r.pending.len() == 1u64
+    r.command(.Pause)
+    assert r.paused
+    r.command(.Toggle)
+    assert !r.paused
+    let ev = r.events_after(4u64, 10u64)
+    assert ev.len() == 2u64 && ev[0].kind is .PlayerState && ev[0].state == "paused"
+    assert ev[1].kind is .PlayerState && ev[1].state == "playing"
+    r.command(.Next)
+    assert r.cursor_chunk == 1u64
+    r.command(.Next)
+    assert cur(r).id == 2u64 && r.cursor_chunk == 0u64
+    assert r.history.len() == 1u64 && r.history[0].id == 1u64 && r.history[0].state is .Skipped
+    r.command(.Previous)
+    assert r.cursor_chunk == 0u64
+    r.command(.Stop)
+    assert r.current is .None && r.pending.len() == 0u64 && !r.paused
+    assert r.history.len() == 2u64 && r.history[1].id == 2u64 && r.history[1].state is .Stopped
+    let (id3, _, _) = speak_ok(mut r, SpeakRequest { text: .Some("Four."), policy: .DropIfBusy })
+    assert id3 == 3u64 && cur(r).id == 3u64
+    assert r.remove_job(3u64)
+    assert r.current is .None
+    assert r.history.len() == 3u64 && r.history[2].id == 3u64 && r.history[2].state is .Removed
+}
+
+test "briefings hold the queue, reports and answers" {
+    let s = Settings {}
+    s.briefing.enabled = true
+    s.briefing.min_words = 1u32
+    s.briefing.listen_seconds = 4u32
+    s.dedupe_seconds = 0u32
+    let r = test_runtime(move s)?
+    r.set_clock(500i64, 1000i64)
+    let res: SpeakResult = r.speak(SpeakRequest { kind: .Reply, text: .Some("I fixed the parser and added tests."), source: Source { app: "codex" } }) ?? SpeakResult.Dropped { reason: "".clone() }
+    assert res is .Summarizing
+    assert r.current is .None
+    assert r.brief_task_count() == 1u64
+    let task_opt = r.take_brief_task()
+    let task = match task_opt {
+        .Some(v) => v,
+        .None => { assert false; return }
+    }
+    assert task.subject is .Report && task.text == "I fixed the parser and added tests."
+    assert brief_fallback(task) == "I fixed the parser and added tests."
+    r.finish_brief(task, "Summary here.", true)
+    assert r.current is .Some
+    let bj = cur(r)
+    assert bj.ask
+    assert bj.chunks[0].text == "Codex." && bj.chunks.len() == 3u64
+    assert bj.chunks[2].text == "Want the full report?"
+    assert r.reports.len() == 1u64 && r.reports[0].briefing_job == bj.id
+    advance_job(mut r, .Done)
+    assert r.current is .None
+    assert r.awaiting_answer()
+    let hold_opt = r.hold
+    let hold = match hold_opt {
+        .Some(v) => v,
+        .None => { assert false; return }
+    }
+    assert hold.job == bj.id && hold.deadline_ms == 1000i64 + 4000i64 + 500i64
+    let ans = r.answer(false)
+    assert ans is .Skipped
+    assert !r.awaiting_answer()
+    let res2: SpeakResult = r.speak(SpeakRequest { kind: .Reply, text: .Some("Another report body."), source: Source { app: "codex", label: "proj" } }) ?? SpeakResult.Dropped { reason: "".clone() }
+    assert res2 is .Summarizing
+    let task2_opt = r.take_brief_task()
+    let task2 = match task2_opt {
+        .Some(v) => v,
+        .None => { assert false; return }
+    }
+    let fb2 = brief_fallback(task2)
+    assert fb2 == "Another report body."
+    r.finish_brief(task2, "Second summary.", false)
+    assert r.current is .Some
+    let bj2 = cur(r)
+    assert bj2.ask && bj2.chunks[0].text == "Codex, in proj."
+    assert r.reports.len() == 2u64
+    advance_job(mut r, .Done)
+    assert r.awaiting_answer()
+    let ans2 = r.answer(true)
+    assert ans2 is .Reading
+    assert r.current is .Some
+    assert !r.awaiting_answer()
+    let report_job = cur(r)
+    assert !(report_job.ask) && report_job.source.app == "codex" && report_job.source.label == "proj"
+    assert report_job.chunks[0].text == "Another report body."
+    let found = r.read_last_report()
+    assert found
+    let replay = cur(r)
+    assert replay.source.app == "codex" && replay.id != report_job.id
+    let chunks = Vec.new<str>()
+    chunks.push("Sentence one.".clone())
+    chunks.push("Sentence two.".clone())
+    let art: SpeakResult = r.speak(SpeakRequest { kind: .Article, text: .Some("# Outline\n\nPoints"), chunks: .Some(move chunks), source: Source { app: "browser", label: "Example Page" }, policy: .Interrupt }) ?? SpeakResult.Dropped { reason: "".clone() }
+    assert art is .Summarizing
+    let atask_opt = r.take_brief_task()
+    let atask = match atask_opt {
+        .Some(v) => v,
+        .None => { assert false; return }
+    }
+    assert atask.subject is .Article
+    r.finish_brief(atask, "A short page.", true)
+    assert r.current is .Some
+    let aj = cur(r)
+    assert aj.chunks.len() == 3u64
+    assert aj.chunks[0].text == "Example Page."
+    assert aj.chunks[1].text == "A short page."
+    assert aj.chunks[2].text == "Want me to read the whole page?"
+}
+
+test "answer matching and resampling" {
+    let yes: [str] = ["yes", "yeah", "sure", "read it", "okay", "ok"]
+    let no: [str] = ["no", "nope", "skip", "not now", "later", "no thanks"]
+    assert match_answer("Yes, please read it", yes, no) == .Some(true)
+    assert match_answer("No thanks!", yes, no) == .Some(false)
+    assert match_answer("no, yes", yes, no) == .Some(false)
+    assert match_answer("Maybe later", yes, no) == .Some(false)
+    assert match_answer("hmm", yes, no) is .None
+    assert match_answer("OKAY", yes, no) == .Some(true)
+    let pcm: [f32] = [0.0, 4.0, 8.0, 12.0]
+    let up = resample_pcm(pcm, 4u32, 2u32)
+    assert up.len() == 2u64 && up[0] == 0.0 && up[1] == 8.0
+    let down = resample_pcm([0.0, 10.0], 2u32, 4u32)
+    assert down.len() == 4u64 && down[0] == 0.0 && down[1] == 5.0 && down[2] == 10.0 && down[3] == 10.0
+}
+
+test "events ring catches up and caps at 512" {
+    let r = test_runtime(move Settings {})?
+    for i in 0..600u64 {
+        r.push_event(Event { kind: .PlayerState, state: "playing".clone() })
+    }
+    assert r.current_seq() == 600u64
+    let tail = r.events_after(0u64, 1000u64)
+    assert tail.len() == 512u64
+    assert tail[0].seq == 89u64 && tail[511].seq == 600u64
+    let two = r.events_after(598u64, 10u64)
+    assert two.len() == 2u64 && two[0].seq == 599u64 && two[1].seq == 600u64
+    let limited = r.events_after(0u64, 2u64)
+    assert limited.len() == 2u64 && limited[0].seq == 89u64 && limited[1].seq == 90u64
+    let none = r.events_after(600u64, 10u64)
+    assert none.len() == 0u64
+}
+
+test "settings patch validation, clamps and atomic failure" {
+    let s = Settings {}
+    let r = test_runtime(move s)?
+    let ok = r.patch_settings("{\"briefing\":{\"timeout_seconds\":4000000000,\"ollama_url\":\"http://127.0.0.1:11434\",\"listen_seconds\":99},\"end_notice_minutes\":0,\"sources\":{\"x\":{\"announce\":true}}}")
+    assert ok is .Ok
+    assert r.settings.briefing.timeout_seconds == 300u32
+    assert r.settings.briefing.listen_seconds == 8u32
+    assert r.settings.end_notice_minutes == 1u32
+    let xs = r.settings.sources.get("x")?
+    assert xs.announce
+    let before = r.settings.port
+    let bad = r.patch_settings("{\"port\":9999,\"unknown\":1}")
+    assert bad is .Err
+    assert r.settings.port == before
+    let badurl = r.patch_settings("{\"briefing\":{\"ollama_url\":\"file:///etc/passwd\"}}")
+    assert badurl is .Err
+    let badspeed = r.patch_settings("{\"speed\":9.0}")
+    assert badspeed is .Err
+    let badmodel = r.patch_settings("{\"model\":\"nope\"}")
+    assert badmodel is .Err
+    let kind = r.patch_settings("{\"model\":\"qwen3-0.6b\"}")
+    assert kind is .Err
+    let goodmodel = r.patch_settings("{\"model\":\"tiny-voca\",\"code_blocks\":\"skip\",\"tables\":\"read\",\"dictionary\":[{\"from\":\"SQL\",\"to\":\"sequel\"}]}")
+    assert goodmodel is .Ok
+    assert r.settings.model == "tiny-voca" && r.settings.code_blocks is .Skip && r.settings.tables is .Read
+    assert r.settings.dictionary.len() == 1u64
+}

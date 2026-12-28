@@ -1,0 +1,277 @@
+/// Briefing handoff, spoken answers, and answer matching.
+namespace talk_core
+
+fn join_space(parts: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..parts.len() {
+        if i > 0u64 { out.push_byte(32u8) }
+        out.push_str(parts[i])
+    }
+    out.into_str() ?? ""
+}
+
+/// Offer an agent reply/article to the summarizer if briefings apply.
+pub fn Runtime.maybe_brief(mut r: Runtime, req: SpeakRequest, s: Settings) -> bool {
+    let article = req.kind is .Article
+    if !article {
+        if !s.briefing.enabled && !req.force_brief { return false }
+        let src_opt: Option<SourceSettings> = try { .Some(s.sources.get(req.source.app)?) } catch { std.NotFound => .None }
+        match src_opt {
+            .Some(ss) => if !ss.enabled || !ss.brief { return false },
+            .None => {}
+        }
+    }
+    let text = match req.text {
+        .Some(t) => t.clone(),
+        .None => match req.chunks {
+            .Some(pre) => join_space(pre),
+            .None => return false
+        }
+    }
+    if !article && !req.force_brief && word_count(text) < s.briefing.min_words.to_u64() {
+        return false
+    }
+    if article && word_count(text) == 0u64 { return false }
+
+    let read: Option<str> = if article && (req.text is .Some) {
+        match req.chunks {
+            .Some(pre) => .Some(join_space(pre)),
+            .None => .None
+        }
+    } else {
+        .None
+    }
+    let policy = if req.policy is .Interrupt {
+        Policy.Interrupt
+    } else if req.policy is .Replace {
+        Policy.Replace
+    } else {
+        Policy.Queue
+    }
+    let voice: Option<str> = match req.voice {
+        .Some(v) => .Some(v.clone()),
+        .None => .None
+    }
+    let task = BriefTask {
+        subject: if article { Subject.Article } else { Subject.Report },
+        text,
+        read,
+        source: clone_source(req.source),
+        voice,
+        speed: req.speed,
+        policy,
+    }
+    r.brief_tasks.push(move task)
+    r.push_event(Event { kind: .Briefing, state: "summarizing".clone() })
+    true
+}
+
+pub fn Runtime.take_brief_task(mut r: Runtime) -> Option<BriefTask> {
+    r.brief_tasks.try_remove(0u64)
+}
+
+pub fn Runtime.brief_task_count(r: Runtime) -> u64 { r.brief_tasks.len() }
+
+/// Fallback summary text when the summarizer fails.
+pub fn brief_fallback(t: BriefTask) -> str {
+    match t.read {
+        .Some(v) => first_paragraph(v),
+        .None => first_paragraph(t.text)
+    }
+}
+
+/// Queue the spoken briefing for a completed summary and remember its full report.
+pub fn Runtime.finish_brief(mut r: Runtime, t: BriefTask, summary: str, ok: bool) {
+    let who = source_name(t.source.app)
+    let spoken = match t.subject {
+        .Article => if t.source.label.len() > 0u64 {
+            "${t.source.label}. ${summary} Want me to read the whole page?"
+        } else {
+            "${summary} Want me to read the whole page?"
+        },
+        .Report => if t.source.label.len() > 0u64 {
+            "${who}, in ${t.source.label}. ${summary} Want the full report?"
+        } else {
+            "${who}. ${summary} Want the full report?"
+        }
+    }
+    let voice: Option<str> = match t.voice {
+        .Some(v) => .Some(v.clone()),
+        .None => .None
+    }
+    let req = SpeakRequest {
+        kind: .Briefing,
+        no_announce: true,
+        text: .Some(spoken),
+        format: .Text,
+        source: clone_source(t.source),
+        voice,
+        speed: t.speed,
+        policy: t.policy,
+    }
+    let res_opt: Option<SpeakResult> = try { .Some(r.speak(req)?) } catch { SpeakError.MissingText => .None }
+    let id = match res_opt {
+        .Some(res) => match res {
+            .Queued { id, .. } => id,
+            .Summarizing => return,
+            .Dropped { .. } => return
+        },
+        .None => return
+    }
+    let report_text = match t.read {
+        .Some(v) => v.clone(),
+        .None => t.text.clone()
+    }
+    let report = Report {
+        briefing_job: id,
+        app: t.source.app.clone(),
+        label: t.source.label.clone(),
+        session: t.source.session.clone(),
+        text: report_text,
+        format: if t.subject is .Article { Format.Text } else { Format.Markdown },
+    }
+    if r.reports.len() >= max_reports {
+        let _ = r.reports.try_remove(0u64)
+    }
+    r.reports.push(move report)
+    r.push_event(Event { kind: .Briefing, state: if ok { "ready" } else { "fallback" }.clone() })
+}
+
+fn clone_report(rep: Report) -> Report {
+    Report {
+        briefing_job: rep.briefing_job,
+        app: rep.app.clone(),
+        label: rep.label.clone(),
+        session: rep.session.clone(),
+        text: rep.text.clone(),
+        format: rep.format,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum AnswerResult { Reading, Skipped, NoQuestion }
+
+/// The answer to "Want the full report?".
+pub fn Runtime.answer(mut r: Runtime, yes: bool) -> AnswerResult {
+    let h = match r.hold {
+        .Some(v) => v,
+        .None => return .NoQuestion
+    }
+    let found: Option<Report> = if yes {
+        let idx: Option<u64> = .None
+        for i in 0..r.reports.len() {
+            if r.reports[i].briefing_job == h.job { idx = .Some(i) }
+        }
+        match idx {
+            .Some(i) => .Some(clone_report(r.reports[i])),
+            .None => .None
+        }
+    } else {
+        .None
+    }
+    match found {
+        .Some(rep) => {
+            r.hold = .None
+            r.push_event(Event { kind: .Answered, job: h.job, state: "yes".clone() })
+            let req = SpeakRequest {
+                kind: .Report,
+                no_announce: true,
+                text: .Some(rep.text.clone()),
+                format: rep.format,
+                source: Source { app: rep.app.clone(), label: rep.label.clone(), session: rep.session.clone() },
+                policy: .Interrupt,
+            }
+            let _ = r.speak(req) ?? SpeakResult.Dropped { reason: "".clone() }
+            .Reading
+        }
+        .None => {
+            end_hold(mut r, "no")
+            .Skipped
+        }
+    }
+}
+
+/// Read the full report behind the latest briefing again.
+pub fn Runtime.read_last_report(mut r: Runtime) -> bool {
+    if r.reports.len() == 0u64 { return false }
+    let rep = clone_report(r.reports[r.reports.len() - 1u64])
+    if r.hold is .Some { end_hold(mut r, "yes") }
+    let req = SpeakRequest {
+        kind: .Report,
+        no_announce: true,
+        text: .Some(rep.text.clone()),
+        format: rep.format,
+        source: Source { app: rep.app.clone(), label: rep.label.clone(), session: rep.session.clone() },
+        policy: .Interrupt,
+    }
+    let _ = r.speak(req) ?? SpeakResult.Dropped { reason: "".clone() }
+    true
+}
+
+pub fn Runtime.awaiting_answer(r: Runtime) -> bool {
+    r.hold is .Some
+}
+
+fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+/// Whole-word match; "no" words win when both appear.
+pub fn match_answer(heard: str, yes: [str], no: [str]) -> Option<bool> {
+    let norm = std.bytes.Bytes.new()
+    norm.push_byte(32u8)
+    let prev_space = true
+    for i in 0..heard.len() {
+        let ch = heard.byte(i)
+        if is_ascii_alpha(ch) {
+            norm.push_byte(ascii_lower(ch))
+            prev_space = false
+        } else if !prev_space {
+            norm.push_byte(32u8)
+            prev_space = true
+        }
+    }
+    if !prev_space { norm.push_byte(32u8) }
+    let text = norm.into_str() ?? ""
+    for i in 0..no.len() {
+        if phrase_in_text(text, no[i]) { return .Some(false) }
+    }
+    for i in 0..yes.len() {
+        if phrase_in_text(text, yes[i]) { return .Some(true) }
+    }
+    .None
+}
+
+fn phrase_in_text(text: str, phrase: str) -> bool {
+    let p = std.text.trim_matches(phrase, " ")
+    if p.len() == 0u64 { return false }
+    let needle = std.bytes.Bytes.with_capacity(p.len() + 2u64)
+    needle.push_byte(32u8)
+    for k in 0..p.len() { needle.push_byte(ascii_lower(p.byte(k))) }
+    needle.push_byte(32u8)
+    let ns = needle.into_str() ?? ""
+    text.contains(ns)
+}
+
+/// Linear-interpolation resample (matches `resample` in core.zig).
+pub fn resample_pcm(pcm: [f32], from: u32, to: u32) -> Vec<f32> {
+    let out = Vec.new<f32>()
+    if from == 0u32 || to == 0u32 || pcm.len() == 0u64 { return out }
+    let n_out = (pcm.len() * to.to_u64()) / from.to_u64()
+    let step = from.to_f64() / to.to_f64()
+    let last = pcm.len() - 1u64
+    for i in 0..n_out {
+        let x = i.to_f64() * step
+        let k = x.to_u64()
+        let frac = (x - k.to_f64()).to_f32()
+        let s0 = pcm[if k < last { k } else { last }]
+        let k1 = if k + 1u64 < last { k + 1u64 } else { last }
+        let s1 = pcm[k1]
+        out.push(s0 + (s1 - s0) * frac)
+    }
+    out
+}

@@ -72,8 +72,13 @@ engine and minimal OS adapters native.
   Blood text pipeline (`utf8`, `dictionary`, `title_turn`, `chunk`, `plain`,
   `markdown` via `md.parse_events`), settings/config path + JSON rules and
   briefing prompt/clean helpers, SHA-256/HMAC helpers and embedded model catalog
-  with install/download URL logic. 37 unit tests passing; no `md4c`/libtalk
-  dependency in the core package.
-- Next: port the pure core runtime state machine (queue/jobs/history format)
-  behind fake engine/audio/clock test doubles, then wire the thin native engine
-  C ABI seam and the HTTP API in the root package.
+  with install/download URL logic.
+- Added pure core runtime state (`runtime`, `queue`, `history`, `answers`):
+  settings patch validation/clamps, events ring, job queue with
+  queue/interrupt/replace/drop-if-busy policies, dedupe, per-source mute/
+  announce/voice, end notice, playback pull with gaps/pauses, engine work
+  selection/audio storage, transport commands, history.json format and
+  round-trip, briefing hold/report/answer flow, answer matching and resampling.
+  47 unit tests passing with no `.Net`/`libtalk`/`md4c` dependency in core.
+- Next: wire the root app package to the Blood core runtime with thin native
+  engine/audio/FS workers, then port the HTTP API and `talktome` CLI.

@@ -1,0 +1,262 @@
+/// Core runtime types: requests, jobs, history records, events and state.
+namespace talk_core
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Policy { Queue, Interrupt, Replace, DropIfBusy }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Format { Markdown, Text }
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub struct Source {
+    app: str = "cli"
+    label: str = ""
+    session: str = ""
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Kind { Read, Reply, Message, Briefing, Report, Article }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum FinishReason { Done, Skipped, Stopped, Interrupted, Replaced, Removed, Failed }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum JobState { Queued, Playing, Done, Skipped, Stopped, Interrupted, Replaced, Removed, Failed }
+
+pub enum SpeakResult {
+    Queued { id: u64, chunks: u64, position: u64 }
+    Summarizing
+    Dropped { reason: str }
+}
+
+pub struct SpeakRequest {
+    kind: Kind = .Read
+    sensitive: bool = false
+    no_announce: bool = false
+    force_brief: bool = false
+    text: Option<str> = .None
+    /// pre-split sentences (browser); used as-is instead of `text`
+    chunks: Option<Vec<str>> = .None
+    format: Format = .Markdown
+    source: Source = Source {}
+    voice: Option<str> = .None
+    speed: Option<f32> = .None
+    policy: Policy = .Queue
+}
+
+pub struct Event {
+    seq: u64 = 0
+    kind: EventKind
+    job: u64 = 0
+    index: u32 = 0
+    count: u32 = 0
+    state: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum EventKind {
+    JobQueued
+    JobStarted
+    ChunkStarted
+    ChunkFailed
+    JobFinished
+    PlayerState
+    ModelState
+    PairRequest
+    Briefing
+    Ask
+    Answered
+}
+
+pub fn event_kind_name(k: EventKind) -> str {
+    match k {
+        .JobQueued => "job_queued",
+        .JobStarted => "job_started",
+        .ChunkStarted => "chunk_started",
+        .ChunkFailed => "chunk_failed",
+        .JobFinished => "job_finished",
+        .PlayerState => "player_state",
+        .ModelState => "model_state",
+        .PairRequest => "pair_request",
+        .Briefing => "briefing",
+        .Ask => "ask",
+        .Answered => "answered",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum ModelLoad { Unloaded, Loading, Loaded, Failed }
+
+pub fn model_load_name(s: ModelLoad) -> str {
+    match s {
+        .Unloaded => "unloaded",
+        .Loading => "loading",
+        .Loaded => "loaded",
+        .Failed => "failed",
+    }
+}
+
+pub struct AudioSlot {
+    pcm: Vec<f32> = []
+    ready: bool = false
+}
+
+pub struct Job {
+    id: u64 = 0
+    sensitive: bool = false
+    source: Source = Source {}
+    /// empty: resolve at synthesis time
+    voice: str = ""
+    speed: f32 = 1.0
+    chunks: Vec<Chunk> = []
+    audio: Vec<AudioSlot> = []
+    preview: str = ""
+    hash: u64 = 0
+    created_ms: i64 = 0
+    /// a briefing: when it finishes, hold the queue for "want the full report?"
+    ask: bool = false
+    /// audio[0..freed_upto] was played and freed
+    freed_upto: u64 = 0
+    /// chunks whose synthesis failed (played as silence and skipped)
+    failed_chunks: u64 = 0
+}
+
+/// One saved history item (history.json holds them oldest first).
+@derive(std.Json)
+pub struct HistoryItem {
+    id: u64
+    app: str
+    label: str
+    preview: str
+    chunks: u32
+    state: JobState
+    finished_ms: i64
+    text: str
+}
+
+pub struct Report {
+    briefing_job: u64
+    app: str
+    label: str
+    session: str
+    text: str
+    /// how to read `text` on "yes": agent reports are markdown, pages plain text
+    format: Format = .Markdown
+}
+
+pub struct BriefTask {
+    subject: Subject = .Report
+    /// what the summarizer reads (a page's outline, with headings and lists)
+    text: str
+    /// what "yes" reads, when it differs from `text` (a page's sentence chunks)
+    read: Option<str> = .None
+    source: Source
+    voice: Option<str> = .None
+    speed: Option<f32> = .None
+    policy: Policy
+}
+
+pub struct Hold {
+    job: u64
+    deadline_ms: i64
+}
+
+pub const event_ring: u64 = 512
+pub const history_len: u64 = 50
+pub const max_reports: u64 = 8
+pub const end_notice_text: str = "End of document."
+pub const preview_app: str = "preview"
+
+/// The whole core state. In the app and `serve`, one host loop owns it; the
+/// engine/audio/download/briefing workers to it, never the other way around.
+pub struct Runtime {
+    paths: Paths
+    catalog: Catalog
+    settings: Settings
+
+    /// wall-clock ms and monotonic ms, set by the host before timed calls
+    wall_ms: i64 = 0
+    mono_ms: i64 = 0
+
+    next_id: u64 = 1
+    pending: Vec<Job> = []
+    current: Option<Job> = .None
+    cursor_chunk: u64 = 0
+    cursor_sample: u64 = 0
+    gap_left: u64 = 0
+    chunk_announced: bool = false
+    paused: bool = false
+
+    history: Vec<HistoryItem> = []
+    history_dirty: bool = false
+    /// bumped by Clear History, so a save of an older snapshot is dropped
+    history_gen: u64 = 0
+
+    events: Vec<Event> = []
+    event_seq: u64 = 0
+
+    load_state: ModelLoad = .Unloaded
+    load_error: str = ""
+    engine_model: str = ""
+    load_requested: bool = false
+    sample_rate: u32 = 0
+    channels: u32 = 1
+    voices: Vec<str> = []
+    last_active_ms: i64 = 0
+
+    brief_tasks: Vec<BriefTask> = []
+    hold: Option<Hold> = .None
+    reports: Vec<Report> = []
+
+    // downloads (one at a time); pure state for progress reporting
+    download_model: str = ""
+    download_done: u64 = 0
+    download_total: u64 = 0
+    download_active: bool = false
+    download_cancel: bool = false
+    download_error: str = ""
+}
+
+pub fn clone_event(e: Event) -> Event {
+    Event { seq: e.seq, kind: e.kind, job: e.job, index: e.index, count: e.count, state: e.state.clone() }
+}
+
+pub fn clone_source(src: Source) -> Source {
+    Source { app: src.app.clone(), label: src.label.clone(), session: src.session.clone() }
+}
+
+pub fn clone_job(j: Job) -> Job {
+    let chunks = Vec.new<Chunk>()
+    for i in 0..j.chunks.len() {
+        chunks.push(Chunk { text: j.chunks[i].text.clone(), pause_after_ms: j.chunks[i].pause_after_ms })
+    }
+    let audio = Vec.new<AudioSlot>()
+    for i in 0..j.audio.len() {
+        let pcm = Vec.new<f32>()
+        for k in 0..j.audio[i].pcm.len() {
+            pcm.push(j.audio[i].pcm[k])
+        }
+        audio.push(AudioSlot { pcm, ready: j.audio[i].ready })
+    }
+    Job {
+        id: j.id,
+        sensitive: j.sensitive,
+        source: clone_source(j.source),
+        voice: j.voice.clone(),
+        speed: j.speed,
+        chunks,
+        audio,
+        preview: j.preview.clone(),
+        hash: j.hash,
+        created_ms: j.created_ms,
+        ask: j.ask,
+        freed_upto: j.freed_upto,
+        failed_chunks: j.failed_chunks,
+    }
+}

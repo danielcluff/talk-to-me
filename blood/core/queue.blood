@@ -1,0 +1,882 @@
+/// Queue, job lifecycle, transport commands, playback pull and status snapshots.
+namespace talk_core
+
+pub enum SpeakError { MissingText }
+
+pub fn finish_state(reason: FinishReason) -> JobState {
+    match reason {
+        .Done => .Done,
+        .Skipped => .Skipped,
+        .Stopped => .Stopped,
+        .Interrupted => .Interrupted,
+        .Replaced => .Replaced,
+        .Removed => .Removed,
+        .Failed => .Failed,
+    }
+}
+
+pub fn finish_reason_name(reason: FinishReason) -> str {
+    match reason {
+        .Done => "done",
+        .Skipped => "skipped",
+        .Stopped => "stopped",
+        .Interrupted => "interrupted",
+        .Replaced => "replaced",
+        .Removed => "removed",
+        .Failed => "failed",
+    }
+}
+
+pub fn word_count(text: str) -> u64 {
+    let n: u64 = 0u64
+    let in_word = false
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        let space = ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+        if space {
+            in_word = false
+        } else if !in_word {
+            n += 1u64
+            in_word = true
+        }
+    }
+    n
+}
+
+priv fn hash_text(app: str, chunks: Vec<Chunk>) -> u64 {
+    let h = std.hash.WyHash.new(0u64)
+    h.update(app)
+    for i in 0..chunks.len() {
+        h.update(chunks[i].text)
+    }
+    h.finish()
+}
+
+fn wants_end_notice(req: SpeakRequest, s: Settings, chunks: Vec<Chunk>) -> bool {
+    if !s.end_notice || !(req.kind is .Read) || chunks.len() == 0u64 { return false }
+    if req.source.app == preview_app || req.source.app == "history" { return false }
+    let words: u64 = 0u64
+    for i in 0..chunks.len() {
+        words += word_count(chunks[i].text)
+    }
+    let req_speed = match req.speed {
+        .Some(v) => v,
+        .None => s.speed
+    }
+    let speed: f64 = req_speed.to_f64()
+    let clamped = if speed < 0.25 { 0.25 } else { speed }
+    let minutes = words.to_f64() / (150.0 * clamped)
+    let limit = if s.end_notice_minutes < 1u32 { 1u32 } else { s.end_notice_minutes }
+    minutes >= limit.to_f64()
+}
+
+fn effective_reason(j: Job, reason: FinishReason) -> FinishReason {
+    if (reason is .Done) && j.chunks.len() > 0u64 && j.failed_chunks >= j.chunks.len() {
+        return .Failed
+    }
+    reason
+}
+
+/// Record a retired job in history and emit job_finished.
+fn retire(mut r: Runtime, j: Job, reason: FinishReason) {
+    let eff = effective_reason(j, reason)
+    record_history(mut r, j, finish_state(eff))
+    r.push_event(Event { kind: .JobFinished, job: j.id, count: j.chunks.len().to_u32(), state: finish_reason_name(eff).clone() })
+}
+
+/// Make `j` the current job (current must be empty).
+fn start_job(mut r: Runtime, move j: Job) {
+    let id = j.id
+    let n = j.chunks.len().to_u32()
+    r.current = .Some(move j)
+    r.cursor_chunk = 0u64
+    r.cursor_sample = 0u64
+    r.gap_left = 0u64
+    r.chunk_announced = false
+    r.push_event(Event { kind: .JobStarted, job: id, count: n })
+}
+
+/// Forget a waiting question without starting the queue.
+pub fn drop_hold(mut r: Runtime, how: str) {
+    let h = match Option.take(mut r.hold) {
+        .Some(v) => v,
+        .None => return
+    }
+    r.push_event(Event { kind: .Answered, job: h.job, state: how.clone() })
+}
+
+/// Release the held queue and start the next pending job.
+pub fn end_hold(mut r: Runtime, how: str) {
+    let h = match Option.take(mut r.hold) {
+        .Some(v) => v,
+        .None => return
+    }
+    r.push_event(Event { kind: .Answered, job: h.job, state: how.clone() })
+    if r.current is .None && r.pending.len() > 0u64 {
+        let next = match r.pending.try_remove(0u64) {
+            .Some(v) => v,
+            .None => return
+        }
+        start_job(mut r, move next)
+    }
+}
+
+/// Finish the current job and move to the next pending one.
+pub fn advance_job(mut r: Runtime, reason: FinishReason) {
+    let cur = match Option.take(mut r.current) {
+        .Some(v) => v,
+        .None => return
+    }
+    let ask = cur.ask && (effective_reason(cur, reason) is .Done)
+    let id = cur.id
+    retire(mut r, cur, reason)
+    if ask {
+        let secs = if r.settings.briefing.listen_seconds > 1u32 { r.settings.briefing.listen_seconds } else { 1u32 }
+        let grace: i64 = if r.settings.briefing.recognizer == "apple" { 500i64 } else { 3000i64 }
+        r.hold = .Some(Hold { job: id, deadline_ms: r.mono_ms + secs.to_i64() * 1000i64 + grace })
+        r.push_event(Event { kind: .Ask, job: id, index: secs, count: cur.chunks.len().to_u32() })
+        return
+    }
+    if r.hold is .Some { return }
+    if r.pending.len() > 0u64 {
+        let next = match r.pending.try_remove(0u64) {
+            .Some(v) => v,
+            .None => return
+        }
+        start_job(mut r, move next)
+    }
+}
+
+/// Remove all pending jobs, recording them as failed when the model failed.
+pub fn fail_pending(mut r: Runtime) {
+    let jobs = std.mem.take(mut r.pending)
+    for i in 0..jobs.len() {
+        retire(mut r, jobs[i], .Failed)
+    }
+    let cur = match Option.take(mut r.current) {
+        .Some(v) => v,
+        .None => return
+    }
+    retire(mut r, cur, .Failed)
+}
+
+pub fn Runtime.speak(mut r: Runtime, req: SpeakRequest) -> SpeakResult fails { SpeakError } {
+    let s = clone_settings(r.settings)
+
+    if (req.kind is .Reply) || (req.kind is .Article) || req.force_brief {
+        if r.maybe_brief(req, s) {
+            return .Summarizing
+        }
+    }
+
+    let chunks = Vec.new<Chunk>()
+    match req.chunks {
+        .Some(pre) => {
+            for i in 0..pre.len() {
+                let trimmed = pre[i].trim()
+                if trimmed.len() == 0u64 { continue }
+                let applied = dictionary_apply(trimmed, s.dictionary.view_of()) ?? trimmed.clone()
+                chunks.push(Chunk { text: applied, pause_after_ms: 0u32 })
+            }
+        }
+        .None => {
+            let text = match req.text {
+                .Some(t) => t,
+                .None => fail SpeakError.MissingText
+            }
+            let blocks = match req.format {
+                .Markdown => markdown_to_blocks(text, MarkdownOptions { code_blocks: s.code_blocks, tables: s.tables, images: false }),
+                .Text => plain_to_blocks(text) ?? Vec.new<str>()
+            }
+            let spoken = Vec.new<str>()
+            for i in 0..blocks.len() {
+                spoken.push(dictionary_apply(blocks[i], s.dictionary.view_of()) ?? blocks[i].clone())
+            }
+            let raw = chunk_blocks(spoken.view_of(), ChunkOptions {})
+            for i in 0..raw.len() {
+                chunks.push(Chunk { text: raw[i].text.clone(), pause_after_ms: raw[i].pause_after_ms })
+            }
+        }
+    }
+    if chunks.len() == 0u64 {
+        return .Dropped { reason: "nothing to speak".clone() }
+    }
+
+    // per-source settings: mute, voice, announcement
+    let src_opt: Option<SourceSettings> = try { .Some(s.sources.get(req.source.app)?) } catch { std.NotFound => .None }
+    let src: Option<SourceSettings> = match src_opt {
+        .Some(ss) => .Some(clone_source_settings(ss)),
+        .None => .None
+    }
+    match src {
+        .Some(ss) => if !ss.enabled { return .Dropped { reason: "muted".clone() } },
+        .None => {}
+    }
+    let announced = match src {
+        .Some(ss) => ss.announce && !req.no_announce,
+        .None => false
+    }
+    let mut_chunks = chunks
+    if announced {
+        let who = source_name(req.source.app)
+        let intro = if req.source.label.len() > 0u64 {
+            "${who}, in ${req.source.label}."
+        } else {
+            "${who}."
+        }
+        let with = Vec.new<Chunk>()
+        with.push(Chunk { text: intro, pause_after_ms: 150u32 })
+        for i in 0..mut_chunks.len() {
+            with.push(Chunk { text: mut_chunks[i].text.clone(), pause_after_ms: mut_chunks[i].pause_after_ms })
+        }
+        mut_chunks = with
+    }
+
+    if wants_end_notice(req, s, mut_chunks) {
+        let last = mut_chunks.len() - 1u64
+        if mut_chunks[last].pause_after_ms < 700u32 {
+            mut_chunks[last].pause_after_ms = 700u32
+        }
+        mut_chunks.push(Chunk { text: end_notice_text.clone(), pause_after_ms: 0u32 })
+    }
+
+    let source_voice: Option<str> = match src {
+        .Some(ss) => if ss.voice.len() > 0u64 { .Some(ss.voice.clone()) } else { .None },
+        .None => .None
+    }
+    let chosen_voice = match req.voice {
+        .Some(v) => v.clone(),
+        .None => match source_voice {
+            .Some(v) => v,
+            .None => ""
+        }
+    }
+    let chosen_speed = match req.speed {
+        .Some(sp) => sp,
+        .None => s.speed
+    }
+    let first_index = if announced && mut_chunks.len() > 1u64 { 1u64 } else { 0u64 }
+    let first_text = mut_chunks[first_index].text
+    let preview = if req.sensitive { "" } else { utf8_prefix(first_text, 119u64) }
+    let hash = hash_text(req.source.app, mut_chunks)
+    let audio = Vec.new<AudioSlot>()
+    for i in 0..mut_chunks.len() {
+        audio.push(AudioSlot {})
+    }
+    let j = Job {
+        id: 0u64,
+        sensitive: req.sensitive,
+        source: clone_source(req.source),
+        voice: chosen_voice,
+        speed: chosen_speed,
+        chunks: mut_chunks,
+        audio,
+        preview,
+        hash,
+        created_ms: r.wall_ms,
+        ask: req.kind is .Briefing,
+        failed_chunks: 0u64,
+    }
+
+    // dedupe: same source and text within the window (interrupt always plays)
+    let window: i64 = r.settings.dedupe_seconds.to_i64() * 1000i64
+    if window > 0i64 && !(req.policy is .Interrupt) {
+        let dup = false
+        for i in 0..r.pending.len() {
+            if r.pending[i].hash == j.hash && j.created_ms - r.pending[i].created_ms < window {
+                dup = true
+            }
+        }
+        match r.current {
+            .Some(cur) => {
+                if cur.hash == j.hash && j.created_ms - cur.created_ms < window { dup = true }
+            }
+            .None => {}
+        }
+        if dup {
+            return .Dropped { reason: "duplicate".clone() }
+        }
+    }
+    if (req.policy is .DropIfBusy) && r.current is .Some {
+        return .Dropped { reason: "busy".clone() }
+    }
+
+    let id = r.next_id
+    r.next_id += 1u64
+    let n = j.chunks.len()
+    if (req.policy is .Replace) && j.source.session.len() > 0u64 {
+        let jobs = std.mem.take(mut r.pending)
+        let kept = Vec.new<Job>()
+        while jobs.len() > 0u64 {
+            let p = match jobs.try_remove(0u64) {
+                .Some(v) => v,
+                .None => break
+            }
+            if p.source.session == j.source.session {
+                retire(mut r, p, .Replaced)
+            } else {
+                kept.push(move p)
+            }
+        }
+        r.pending = move kept
+    }
+    r.push_event(Event { kind: .JobQueued, job: id, count: n.to_u32() })
+    j.id = id
+    let position: u64 = 0u64
+    if req.policy is .Interrupt {
+        let cur = Option.take(mut r.current)
+        match cur {
+            .Some(c) => retire(mut r, c, .Interrupted),
+            .None => {}
+        }
+        drop_hold(mut r, "interrupted")
+        r.paused = false
+        start_job(mut r, move j)
+    } else if r.current is .None && r.hold is .None {
+        start_job(mut r, move j)
+    } else {
+        r.pending.push(move j)
+        position = r.pending.len()
+    }
+    .Queued { id, chunks: n, position }
+}
+
+pub fn Runtime.remove_job(mut r: Runtime, id: u64) -> bool {
+    match r.current {
+        .Some(cur) => if cur.id == id {
+            advance_job(mut r, .Removed)
+            return true
+        },
+        .None => {}
+    }
+    for i in 0..r.pending.len() {
+        if r.pending[i].id == id {
+            let p = match r.pending.try_remove(i) {
+                .Some(v) => v,
+                .None => return false
+            }
+            retire(mut r, p, .Removed)
+            return true
+        }
+    }
+    false
+}
+
+// ------------------------------------------------------------ transport
+
+@derive(Copy, Eq)
+pub enum Command { Pause, Resume, Toggle, Stop, Next, Previous, Skip }
+
+pub fn Runtime.command(mut r: Runtime, cmd: Command) {
+    let was_paused = r.paused
+    match cmd {
+        .Pause => { r.paused = true }
+        .Resume => { r.paused = false }
+        .Toggle => { r.paused = !r.paused }
+        .Stop => {
+            drop_hold(mut r, "stopped")
+            let jobs = std.mem.take(mut r.pending)
+            for i in 0..jobs.len() {
+                retire(mut r, jobs[i], .Stopped)
+            }
+            match Option.take(mut r.current) {
+                .Some(cur) => retire(mut r, cur, .Stopped),
+                .None => {}
+            }
+            r.paused = false
+        }
+        .Skip => {
+            if r.current is .None && r.hold is .Some {
+                end_hold(mut r, "skipped")
+            } else {
+                advance_job(mut r, .Skipped)
+            }
+        }
+        .Next => {
+            let has_cur = r.current is .Some
+            if has_cur {
+                let chunks_len = match r.current {
+                    .Some(cur) => cur.chunks.len(),
+                    .None => 0u64
+                }
+                if r.cursor_chunk + 1u64 >= chunks_len {
+                    advance_job(mut r, .Skipped)
+                } else {
+                    r.cursor_chunk += 1u64
+                    r.cursor_sample = 0u64
+                    r.gap_left = 0u64
+                    r.chunk_announced = false
+                }
+            }
+        }
+        .Previous => {
+            if r.current is .Some {
+                let threshold = (r.sample_rate.to_u64() * 3u64) / 2u64
+                if r.cursor_sample <= threshold && r.cursor_chunk > 0u64 {
+                    r.cursor_chunk -= 1u64
+                }
+                let cur = match Option.take(mut r.current) {
+                    .Some(v) => v,
+                    .None => return
+                }
+                let job = cur
+                job.freed_upto = if job.freed_upto < r.cursor_chunk { job.freed_upto } else { r.cursor_chunk }
+                r.current = .Some(move job)
+                r.cursor_sample = 0u64
+                r.gap_left = 0u64
+                r.chunk_announced = false
+            }
+        }
+    }
+    if was_paused != r.paused {
+        r.push_event(Event { kind: .PlayerState, state: if r.paused { "paused" } else { "playing" }.clone() })
+    }
+}
+
+// ------------------------------------------------------------ audio path
+
+/// Fill `out` (interleaved) with frames; returns frames written. Matches `pull`.
+pub fn Runtime.pull(mut r: Runtime, mut out: [f32], n_frames: u64) -> u64 {
+    let ch = r.channels
+    let out_len = out.len()
+    let written: u64 = 0u64
+    while written < n_frames {
+        if r.paused { break }
+        if r.current is .None { break }
+        if r.gap_left > 0u64 {
+            let room = n_frames - written
+            let n = if r.gap_left < room { r.gap_left } else { room }
+            let base = written * ch.to_u64()
+            let len = n * ch.to_u64()
+            for k in 0..len {
+                if base + k < out_len { out[base + k] = 0.0 }
+            }
+            written += n
+            r.gap_left -= n
+            continue
+        }
+        let cur_len = match r.current {
+            .Some(cur) => cur.chunks.len(),
+            .None => 0u64
+        }
+        if r.cursor_chunk >= cur_len {
+            advance_job(mut r, .Done)
+            continue
+        }
+        let ready = match r.current {
+            .Some(cur) => cur.audio[r.cursor_chunk].ready,
+            .None => false
+        }
+        if !ready { break }
+        if !r.chunk_announced {
+            r.chunk_announced = true
+            let job_id = match r.current {
+                .Some(cur) => cur.id,
+                .None => 0u64
+            }
+            r.push_event(Event { kind: .ChunkStarted, job: job_id, index: r.cursor_chunk.to_u32(), count: cur_len.to_u32() })
+        }
+        let slot_len = match r.current {
+            .Some(cur) => cur.audio[r.cursor_chunk].pcm.len(),
+            .None => 0u64
+        }
+        let frames_total = slot_len / ch.to_u64()
+        let remain_out = n_frames - written
+        let remain_chunk = if frames_total >= r.cursor_sample { frames_total - r.cursor_sample } else { 0u64 }
+        let n = if remain_chunk < remain_out { remain_chunk } else { remain_out }
+        let base = written * ch.to_u64()
+        let src_base = r.cursor_sample * ch.to_u64()
+        let copy_len = n * ch.to_u64()
+        for k in 0..copy_len {
+            if base + k < out_len {
+                let sample = match r.current {
+                    .Some(cur) => cur.audio[r.cursor_chunk].pcm[src_base + k],
+                    .None => 0.0
+                }
+                out[base + k] = sample
+            }
+        }
+        written += n
+        r.cursor_sample += n
+        if r.cursor_sample >= frames_total {
+            let pause_ms = match r.current {
+                .Some(cur) => cur.chunks[r.cursor_chunk].pause_after_ms,
+                .None => 0u32
+            }
+            r.gap_left = (pause_ms.to_u64() * r.sample_rate.to_u64()) / 1000u64
+            r.cursor_chunk += 1u64
+            r.cursor_sample = 0u64
+            r.chunk_announced = false
+        }
+    }
+    written
+}
+
+// ------------------------------------------------------------ engine seam
+
+pub struct SynthWork {
+    job: u64
+    index: u64
+    text: str
+    voice: str
+    speed: f32
+}
+
+fn has_voice(r: Runtime, name: str) -> bool {
+    for i in 0..r.voices.len() {
+        if r.voices[i] == name { return true }
+    }
+    false
+}
+
+fn resolve_voice(r: Runtime) -> str {
+    let midx = match catalog_find_index(r.catalog, r.engine_model) {
+        .Some(i) => i,
+        .None => return ""
+    }
+    let m = r.catalog.models[midx]
+    if r.settings.voice.len() > 0u64 && has_voice(r, r.settings.voice) { return r.settings.voice.clone() }
+    m.default_voice.clone()
+}
+
+fn make_work(r: Runtime, j: Job, i: u64) -> SynthWork {
+    let use_req_voice = j.voice.len() > 0u64 && has_voice(r, j.voice)
+    let voice = if use_req_voice { j.voice.clone() } else { resolve_voice(r) }
+    let speed = j.speed
+    match catalog_find_index(r.catalog, r.engine_model) {
+        .Some(mi) => {
+            let m = r.catalog.models[mi]
+            if !m.supports_speed { speed = 1.0 }
+        }
+        .None => {}
+    }
+    SynthWork { job: j.id, index: i, text: j.chunks[i].text.clone(), voice, speed }
+}
+
+/// Pick the next chunk to synthesize: current cursor through one ahead, then the first pending chunk.
+pub fn Runtime.next_work(r: Runtime) -> Option<SynthWork> {
+    let prefetch: u64 = 1u64
+    match r.current {
+        .Some(j) => {
+            let i = r.cursor_chunk
+            while i < j.chunks.len() && i <= r.cursor_chunk + prefetch {
+                if !j.audio[i].ready {
+                    return .Some(make_work(r, j, i))
+                }
+                i += 1u64
+            }
+        }
+        .None => {}
+    }
+    if r.pending.len() > 0u64 {
+        let j = r.pending[0]
+        if j.audio.len() > 0u64 && !j.audio[0].ready {
+            return .Some(make_work(r, j, 0u64))
+        }
+    }
+    .None
+}
+
+/// Store synthesized PCM for a job chunk. Empty PCM marks a failed chunk.
+pub fn Runtime.store_audio(mut r: Runtime, job_id: u64, index: u64, move pcm: Vec<f32>) -> bool {
+    let failed = pcm.len() == 0u64
+    let cur_match = match r.current {
+        .Some(c) => c.id == job_id && index < c.audio.len(),
+        .None => false
+    }
+    if cur_match {
+        let cur = match Option.take(mut r.current) {
+            .Some(v) => v,
+            .None => return false
+        }
+        let job = cur
+        let chunk_count = job.chunks.len()
+        job.audio[index].pcm = move pcm
+        job.audio[index].ready = true
+        if failed { job.failed_chunks += 1u64 }
+        r.current = .Some(move job)
+        if failed {
+            r.push_event(Event { kind: .ChunkFailed, job: job_id, index: index.to_u32(), count: chunk_count.to_u32(), state: "failed".clone() })
+        }
+        return true
+    }
+    for i in 0..r.pending.len() {
+        let matches = r.pending[i].id == job_id && index < r.pending[i].audio.len()
+        if matches {
+            let old = match r.pending.try_remove(i) {
+                .Some(v) => v,
+                .None => return false
+            }
+            let job = old
+            let chunk_count = job.chunks.len()
+            job.audio[index].pcm = move pcm
+            job.audio[index].ready = true
+            if failed { job.failed_chunks += 1u64 }
+            let _ = try { r.pending.insert(i, move job)?; true } catch { std.NotFound => false }
+            if failed {
+                r.push_event(Event { kind: .ChunkFailed, job: job_id, index: index.to_u32(), count: chunk_count.to_u32(), state: "failed".clone() })
+            }
+            return true
+        }
+    }
+    false
+}
+
+const keep_behind: u64 = 3u64
+
+/// Drop PCM more than `keep_behind` chunks behind the play cursor.
+pub fn Runtime.drop_played_audio(mut r: Runtime) {
+    if r.current is .None { return }
+    if r.cursor_chunk <= keep_behind { return }
+    let end = r.cursor_chunk - keep_behind
+    let cur = match Option.take(mut r.current) {
+        .Some(v) => v,
+        .None => return
+    }
+    let job = cur
+    if job.freed_upto < end {
+        let i = job.freed_upto
+        while i < end && i < job.audio.len() {
+            job.audio[i].pcm.clear()
+            job.audio[i].ready = false
+            i += 1u64
+        }
+        job.freed_upto = end
+    }
+    r.current = .Some(move job)
+}
+
+pub fn Runtime.model_load_started(mut r: Runtime, id: str) {
+    r.load_state = .Loading
+    r.engine_model = id.clone()
+    r.push_event(Event { kind: .ModelState, state: "loading".clone() })
+}
+
+pub fn Runtime.model_load_ok(mut r: Runtime, sample_rate: u32, channels: u32, move voices: Vec<str>) {
+    r.load_requested = false
+    r.voices = move voices
+    r.sample_rate = sample_rate
+    r.channels = if channels > 1u32 { channels } else { 1u32 }
+    r.load_state = .Loaded
+    r.load_error = ""
+    r.push_event(Event { kind: .ModelState, state: "loaded".clone() })
+}
+
+pub fn Runtime.model_load_failed(mut r: Runtime, msg: str) {
+    r.load_requested = false
+    r.load_state = .Failed
+    r.load_error = msg.clone()
+    r.push_event(Event { kind: .ModelState, state: "failed".clone() })
+}
+
+pub fn Runtime.model_unloaded(mut r: Runtime) {
+    r.load_state = .Unloaded
+    r.voices = Vec.new<str>()
+    r.push_event(Event { kind: .ModelState, state: "unloaded".clone() })
+}
+
+pub fn Runtime.reset_load_failure(mut r: Runtime) {
+    if r.load_state is .Failed { r.load_state = .Unloaded }
+}
+
+/// Ask the host worker to load the active model.
+pub fn Runtime.request_model(mut r: Runtime) -> bool {
+    if r.load_state is .Loaded && r.engine_model == r.settings.model { return true }
+    r.load_requested = true
+    false
+}
+
+/// Called by the host control loop: true when a model load is wanted and not failed.
+pub fn Runtime.wants_model_load(r: Runtime) -> bool {
+    if r.load_state is .Failed { return false }
+    let wanted = r.settings.model
+    let busy = r.current is .Some || r.pending.len() > 0u64
+    let mismatch = r.load_state is .Loaded && r.engine_model != wanted
+    mismatch || ((busy || r.load_requested) && !(r.load_state is .Loaded))
+}
+
+// ------------------------------------------------------------ snapshots
+
+pub struct PlayerSnapshot {
+    state: str
+    job: Option<u64>
+    app: str
+    label: str
+    index: u64
+    count: u64
+    queued: u64
+    model: str
+    model_state: str
+    model_error: str
+}
+
+pub fn Runtime.player_snapshot(r: Runtime) -> PlayerSnapshot {
+    let cur: Option<Job> = r.current
+    match cur {
+        .Some(j) => {
+            return PlayerSnapshot {
+                state: if r.paused { "paused" } else { "playing" }.clone(),
+                job: .Some(j.id),
+                app: j.source.app.clone(),
+                label: j.source.label.clone(),
+                index: r.cursor_chunk,
+                count: j.chunks.len(),
+                queued: r.pending.len(),
+                model: r.settings.model.clone(),
+                model_state: model_load_name(r.load_state).clone(),
+                model_error: if r.load_state is .Failed { r.load_error.clone() } else { "" },
+            }
+        }
+        .None => {
+            return PlayerSnapshot {
+                state: "idle".clone(),
+                job: .None,
+                app: "",
+                label: "",
+                index: 0u64,
+                count: 0u64,
+                queued: r.pending.len(),
+                model: r.settings.model.clone(),
+                model_state: model_load_name(r.load_state).clone(),
+                model_error: if r.load_state is .Failed { r.load_error.clone() } else { "" },
+            }
+        }
+    }
+}
+
+pub struct JobView {
+    id: u64
+    app: str
+    label: str
+    preview: str
+    chunks: u64
+    state: JobState
+    index: Option<u64> = .None
+    finished_ms: Option<i64> = .None
+    has_text: bool = true
+}
+
+fn job_view(j: Job, state: JobState, index: Option<u64>) -> JobView {
+    JobView {
+        id: j.id,
+        app: j.source.app.clone(),
+        label: j.source.label.clone(),
+        preview: j.preview.clone(),
+        chunks: j.chunks.len(),
+        state,
+        index,
+        finished_ms: .None,
+        has_text: !j.sensitive,
+    }
+}
+
+/// Current, pending, then recent history (newest first).
+pub fn Runtime.job_views(r: Runtime) -> Vec<JobView> {
+    let out = Vec.new<JobView>()
+    match r.current {
+        .Some(j) => out.push(job_view(j, .Playing, .Some(r.cursor_chunk))),
+        .None => {}
+    }
+    for i in 0..r.pending.len() {
+        out.push(job_view(r.pending[i], .Queued, .None))
+    }
+    let k = 0u64
+    while k < r.history.len() {
+        let h = r.history[r.history.len() - 1u64 - k]
+        out.push(JobView {
+            id: h.id,
+            app: h.app.clone(),
+            label: h.label.clone(),
+            preview: h.preview.clone(),
+            chunks: h.chunks.to_u64(),
+            state: h.state,
+            index: .None,
+            finished_ms: .Some(h.finished_ms),
+            has_text: h.text.len() > 0u64,
+        })
+        k += 1u64
+    }
+    out
+}
+
+pub struct JobDetail {
+    view: JobView
+    text: str
+}
+
+pub fn Runtime.job_detail(r: Runtime, id: u64) -> Option<JobDetail> {
+    match r.current {
+        .Some(j) => if j.id == id {
+            return .Some(JobDetail { view: job_view(j, .Playing, .Some(r.cursor_chunk)), text: if j.sensitive { "" } else { job_text(j) } })
+        },
+        .None => {}
+    }
+    for i in 0..r.pending.len() {
+        let j = r.pending[i]
+        if j.id == id {
+            return .Some(JobDetail { view: job_view(j, .Queued, .None), text: if j.sensitive { "" } else { job_text(j) } })
+        }
+    }
+    for i in 0..r.history.len() {
+        let h = r.history[i]
+        if h.id == id {
+            return .Some(JobDetail {
+                view: JobView {
+                    id: h.id,
+                    app: h.app.clone(),
+                    label: h.label.clone(),
+                    preview: h.preview.clone(),
+                    chunks: h.chunks.to_u64(),
+                    state: h.state,
+                    index: .None,
+                    finished_ms: .Some(h.finished_ms),
+                    has_text: h.text.len() > 0u64,
+                },
+                text: h.text.clone(),
+            })
+        }
+    }
+    .None
+}
+
+pub struct VoiceView { name: str, accent: str, gender: str, default: bool }
+
+/// Accent and gender from a voice name (Kokoro, ZONOS3, tiny-voca).
+pub fn voice_tags(v: str) -> (str, str) {
+    let tag_pos: Option<u64> = try { .Some(v.find("_en-")?) } catch { std.NotFound => .None }
+    match tag_pos {
+        .Some(i) => {
+            let rest = v[i + 4u64..v.len()]
+            let accent: str = if rest.starts_with("American") { "US" } else if rest.starts_with("British") { "UK" } else { "" }
+            let gender: str = if rest.contains("_F_") { "female" } else if rest.contains("_M_") { "male" } else { "" }
+            return (accent.clone(), gender.clone())
+        }
+        .None => {}
+    }
+    if v.len() > 2u64 && v.byte(2u64) == 95u8 {
+        let accent: str = if v.byte(0u64) == 97u8 { "US" } else if v.byte(0u64) == 98u8 { "UK" } else { "" }
+        let gender: str = if v.byte(1u64) == 102u8 { "female" } else if v.byte(1u64) == 109u8 { "male" } else { "" }
+        return (accent.clone(), gender.clone())
+    }
+    if v.len() > 0u64 && v.byte(0u64) == 70u8 { return ("".clone(), "female".clone()) }
+    if v.len() > 0u64 && v.byte(0u64) == 77u8 { return ("".clone(), "male".clone()) }
+    ("".clone(), "".clone())
+}
+
+/// English voices of the loaded active model.
+pub fn Runtime.voice_views(r: Runtime) -> Vec<VoiceView> {
+    let out = Vec.new<VoiceView>()
+    let midx = match catalog_find_index(r.catalog, r.engine_model) {
+        .Some(i) => i,
+        .None => return out
+    }
+    let m = r.catalog.models[midx]
+    let def = resolve_voice(r)
+    for i in 0..r.voices.len() {
+        let v = r.voices[i]
+        if !model_is_english_voice(m, v) { continue }
+        let (accent, gender) = voice_tags(v)
+        out.push(VoiceView { name: v.clone(), accent, gender, default: v == def })
+    }
+    out
+}

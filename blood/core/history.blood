@@ -1,0 +1,107 @@
+/// Persistent playback history (history.json format shared with the Zig core).
+namespace talk_core
+
+pub struct HistoryWrite {
+    gen: u64
+    json: str
+}
+
+pub fn trunc_utf8_owned(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    utf8_prefix(s, max)
+}
+
+/// The job's text: its chunks, with blank lines where blocks end.
+pub fn job_text(j: Job) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..j.chunks.len() {
+        if i > 0u64 {
+            if j.chunks[i - 1u64].pause_after_ms > 0u32 {
+                out.push_str("\n\n")
+            } else {
+                out.push_str(" ")
+            }
+        }
+        out.push_str(j.chunks[i].text)
+    }
+    out.into_str() ?? ""
+}
+
+fn history_append(mut r: Runtime, move item: HistoryItem) {
+    r.history.push(move item)
+    if r.history.len() > history_len {
+        r.history.drop_front(r.history.len() - history_len)
+    }
+    r.history_dirty = true
+}
+
+/// Record a finished job (unless sensitive or a voice preview).
+pub fn record_history(mut r: Runtime, j: Job, state: JobState) {
+    if j.sensitive || j.source.app == preview_app { return }
+    history_append(mut r, move HistoryItem {
+        id: j.id,
+        app: trunc_utf8_owned(j.source.app, 23u64),
+        label: trunc_utf8_owned(j.source.label, 47u64),
+        preview: trunc_utf8_owned(j.preview, 119u64),
+        chunks: j.chunks.len().to_u32(),
+        state,
+        finished_ms: r.wall_ms,
+        text: job_text(j),
+    })
+}
+
+/// Load history.json contents. Invalid JSON leaves the history empty; only the
+/// newest `history_len` entries are kept; legacy preview entries are dropped
+/// and marked dirty so the next save rewrites the file without them.
+pub fn Runtime.load_history_json(mut r: Runtime, text: str) {
+    let decoded: Option<Vec<HistoryItem>> = try { .Some(std.json.decode<Vec<HistoryItem>>(text)?) } catch { std.json.Bad { .. } => .None }
+    let items = match decoded {
+        .Some(v) => v,
+        .None => return
+    }
+    r.history.clear()
+    let n = items.len()
+    let skip = if n > history_len { n - history_len } else { 0u64 }
+    for i in skip..n {
+        let it = items[i]
+        let h = HistoryItem {
+            id: it.id,
+            app: trunc_utf8_owned(it.app, 23u64),
+            label: trunc_utf8_owned(it.label, 47u64),
+            preview: trunc_utf8_owned(it.preview, 119u64),
+            chunks: it.chunks,
+            state: it.state,
+            finished_ms: it.finished_ms,
+            text: if it.text.len() > 0u64 { it.text.clone() } else { "" },
+        }
+        if h.app == preview_app {
+            r.history_dirty = true
+            continue
+        }
+        r.history.push(move h)
+        if it.id >= r.next_id { r.next_id = it.id + 1u64 }
+    }
+}
+
+/// Compact JSON of history items, oldest first (`history.json`).
+pub fn Runtime.history_json(r: Runtime) -> str {
+    std.json.encode(r.history)
+}
+
+/// Snapshot a dirty history for the host to write; clears the dirty flag.
+pub fn Runtime.take_history_write(mut r: Runtime) -> Option<HistoryWrite> {
+    if !r.history_dirty { return .None }
+    r.history_dirty = false
+    .Some(HistoryWrite { gen: r.history_gen, json: r.history_json() })
+}
+
+/// Forget every history item in memory; returns the write (empty array) the
+/// host must persist. Bumps the generation so an older pending save is dropped.
+pub fn Runtime.clear_history(mut r: Runtime) -> HistoryWrite {
+    r.history.clear()
+    r.history_dirty = false
+    r.history_gen += 1u64
+    HistoryWrite { gen: r.history_gen, json: "[]" }
+}
+
+pub fn Runtime.history_count(r: Runtime) -> u64 { r.history.len() }

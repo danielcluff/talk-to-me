@@ -1,0 +1,246 @@
+/// Runtime construction, clock, settings and event ring.
+namespace talk_core
+
+pub fn Runtime.new(move paths: Paths, move settings: Settings) -> Runtime fails { std.json.Bad } {
+    let cat = catalog_load()?
+    let r = Runtime {
+        paths,
+        catalog: cat,
+        settings,
+    }
+    r
+}
+
+pub fn Runtime.set_clock(mut r: Runtime, wall_ms: i64, mono_ms: i64) {
+    r.wall_ms = wall_ms
+    r.mono_ms = mono_ms
+}
+
+pub fn Runtime.now_ms(r: Runtime) -> i64 { r.wall_ms }
+pub fn Runtime.mono_ms(r: Runtime) -> i64 { r.mono_ms }
+
+/// Replace settings (already validated). Clears a failed load when the model changes.
+pub fn Runtime.set_settings(mut r: Runtime, move s: Settings) fails { UnknownModel } {
+    match catalog_find_index(r.catalog, s.model) {
+        .Some(_) => {}
+        .None => fail UnknownModel {}
+    }
+    if r.settings.model != s.model && r.load_state is .Failed {
+        r.load_state = .Unloaded
+    }
+    r.settings = move s
+}
+
+/// Validate and apply a settings patch atomically; returns the updated settings
+/// (JSON is owned by the host). Matches `src/server.zig:patchSettings`.
+pub fn Runtime.patch_settings(mut r: Runtime, text: str) -> Result<Settings, SettingsPatchError> {
+    let decoded: Option<SettingsPatch> = try { .Some(std.json.decode<SettingsPatch>(text)?) } catch { std.json.Bad { .. } => .None }
+    let patch = match decoded {
+        .Some(p) => p,
+        .None => return .Err { error: .InvalidJson }
+    }
+    let next = clone_settings(r.settings)
+    match patch.model {
+        .Some(m) => {
+            let idx = match catalog_find_index(r.catalog, m) {
+                .Some(i) => i,
+                .None => return .Err { error: .UnknownModel }
+            }
+            let found = r.catalog.models[idx]
+            if !(found.kind is .Voice) { return .Err { error: .NotAVoiceModel } }
+            if next.model != m { next.voice = "" }
+            next.model = m.clone()
+        }
+        .None => {}
+    }
+    match patch.voice { .Some(v) => { next.voice = v.clone() }, .None => {} }
+    match patch.speed {
+        .Some(sp) => {
+            if !(sp >= 0.25 && sp <= 4.0) { return .Err { error: .BadSpeed } }
+            next.speed = sp
+        }
+        .None => {}
+    }
+    match patch.idle_unload_minutes { .Some(v) => { next.idle_unload_minutes = v }, .None => {} }
+    match patch.code_blocks { .Some(v) => { next.code_blocks = v }, .None => {} }
+    match patch.tables { .Some(v) => { next.tables = v }, .None => {} }
+    match patch.dedupe_seconds { .Some(v) => { next.dedupe_seconds = v }, .None => {} }
+    match patch.end_notice { .Some(v) => { next.end_notice = v }, .None => {} }
+    match patch.end_notice_minutes {
+        .Some(v) => { next.end_notice_minutes = if v < 1u32 { 1u32 } else if v > 240u32 { 240u32 } else { v } }
+        .None => {}
+    }
+    match patch.dictionary {
+        .Some(d) => {
+            let list = Vec.new<Entry>()
+            for i in 0..d.len() { list.push(clone_entry(d[i])) }
+            next.dictionary = list
+        }
+        .None => {}
+    }
+    match patch.briefing {
+        .Some(b) => {
+            match b.enabled { .Some(v) => { next.briefing.enabled = v }, .None => {} }
+            match b.backend { .Some(v) => { next.briefing.backend = v }, .None => {} }
+            match b.model { .Some(v) => { next.briefing.model = v.clone() }, .None => {} }
+            match b.ollama_url {
+                .Some(v) => {
+                    if !valid_ollama_url(v) { return .Err { error: .BadOllamaUrl } }
+                    next.briefing.ollama_url = v.clone()
+                }
+                .None => {}
+            }
+            match b.min_words { .Some(v) => { next.briefing.min_words = v }, .None => {} }
+            match b.timeout_seconds {
+                .Some(v) => { next.briefing.timeout_seconds = clamp_timeout(v) }
+                .None => {}
+            }
+            match b.listen { .Some(v) => { next.briefing.listen = v }, .None => {} }
+            match b.listen_seconds {
+                .Some(v) => { next.briefing.listen_seconds = if v < 2u32 { 2u32 } else if v > 8u32 { 8u32 } else { v } }
+                .None => {}
+            }
+            match b.recognizer { .Some(v) => { next.briefing.recognizer = v.clone() }, .None => {} }
+            match b.yes_words {
+                .Some(v) => {
+                    let list = Vec.new<str>()
+                    for i in 0..v.len() { list.push(v[i].clone()) }
+                    next.briefing.yes_words = list
+                }
+                .None => {}
+            }
+            match b.no_words {
+                .Some(v) => {
+                    let list = Vec.new<str>()
+                    for i in 0..v.len() { list.push(v[i].clone()) }
+                    next.briefing.no_words = list
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    match patch.sources {
+        .Some(sp) => {
+            let keys = sp.keys_view()
+            let vals = sp.values_view()
+            for i in 0..sp.len() {
+                let key = keys[i].clone()
+                let cur = match next.sources.get_cloned_str(key) {
+                    .Some(v) => clone_source_settings(v),
+                    .None => SourceSettings {}
+                }
+                let p = vals[i]
+                match p.enabled { .Some(v) => { cur.enabled = v }, .None => {} }
+                match p.voice { .Some(v) => { cur.voice = v.clone() }, .None => {} }
+                match p.announce { .Some(v) => { cur.announce = v }, .None => {} }
+                match p.brief { .Some(v) => { cur.brief = v }, .None => {} }
+                next.sources.insert(key, cur)
+            }
+        }
+        .None => {}
+    }
+    r.settings = move next
+    .Ok { value: clone_settings(r.settings) }
+}
+
+pub fn Runtime.settings_json(r: Runtime) -> str {
+    settings_to_json(r.settings)
+}
+
+/// Patch structs matching `src/server.zig`.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct SettingsPatch {
+    model: Option<str> = .None
+    voice: Option<str> = .None
+    speed: Option<f32> = .None
+    idle_unload_minutes: Option<u32> = .None
+    code_blocks: Option<CodeBlocks> = .None
+    tables: Option<Tables> = .None
+    dedupe_seconds: Option<u32> = .None
+    end_notice: Option<bool> = .None
+    end_notice_minutes: Option<u32> = .None
+    dictionary: Option<Vec<Entry>> = .None
+    briefing: Option<BriefingPatch> = .None
+    sources: Option<std.Map<str, SourcePatch>> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct SourcePatch {
+    enabled: Option<bool> = .None
+    voice: Option<str> = .None
+    announce: Option<bool> = .None
+    brief: Option<bool> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct BriefingPatch {
+    enabled: Option<bool> = .None
+    backend: Option<Backend> = .None
+    model: Option<str> = .None
+    ollama_url: Option<str> = .None
+    min_words: Option<u32> = .None
+    timeout_seconds: Option<u32> = .None
+    listen: Option<bool> = .None
+    listen_seconds: Option<u32> = .None
+    recognizer: Option<str> = .None
+    yes_words: Option<Vec<str>> = .None
+    no_words: Option<Vec<str>> = .None
+}
+
+pub enum SettingsPatchError { InvalidJson, UnknownModel, NotAVoiceModel, BadSpeed, BadOllamaUrl }
+
+pub fn settings_patch_error_message(e: SettingsPatchError) -> str {
+    match e {
+        .InvalidJson => "invalid settings (unknown key or bad value)",
+        .UnknownModel => "unknown model",
+        .NotAVoiceModel => "that isn't a voice model",
+        .BadSpeed => "speed must be 0.25-4",
+        .BadOllamaUrl => "ollama_url must be an http:// or https:// address",
+    }
+}
+
+pub struct UnknownModel {}
+
+// ------------------------------------------------------------ events
+
+pub fn Runtime.emit(mut r: Runtime, e: Event) {
+    r.push_event(e)
+}
+
+pub fn Runtime.push_event(mut r: Runtime, e: Event) {
+    r.event_seq += 1
+    let ev = Event { seq: r.event_seq, kind: e.kind, job: e.job, index: e.index, count: e.count, state: e.state.clone() }
+    r.events.push(ev)
+    if r.events.len() > event_ring {
+        r.events.drop_front(r.events.len() - event_ring)
+    }
+}
+
+pub fn Runtime.event_with_state(mut r: Runtime, kind: EventKind, index: u32, state: str) {
+    r.push_event(Event { kind, index, state: state.clone() })
+}
+
+pub fn Runtime.current_seq(r: Runtime) -> u64 { r.event_seq }
+
+/// Events with seq > `after`, oldest first, up to `max`. Matches waitEvents'
+/// ring catch-up behavior without blocking.
+pub fn Runtime.events_after(r: Runtime, after: u64, max: u64) -> Vec<Event> {
+    let out = Vec.new<Event>()
+    let oldest = if r.event_seq >= event_ring { r.event_seq - event_ring + 1u64 } else { 1u64 }
+    let from = after + 1u64
+    if from < oldest { from = oldest }
+    if from > r.event_seq { return out }
+    let s = from
+    while s <= r.event_seq && out.len() < max {
+        let idx = s - oldest
+        if idx < r.events.len() {
+            out.push(clone_event(r.events[idx]))
+        }
+        s += 1u64
+    }
+    out
+}

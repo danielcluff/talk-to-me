@@ -178,3 +178,65 @@ pub fn token_hex(raw: [u8]) -> str {
     }
     out.into_str() ?? ""
 }
+
+pub fn clone_source_settings(v: SourceSettings) -> SourceSettings {
+    SourceSettings { enabled: v.enabled, voice: v.voice.clone(), announce: v.announce, brief: v.brief }
+}
+
+pub fn clone_entry(e: Entry) -> Entry {
+    Entry { from: e.from.clone(), to: e.to.clone(), case_sensitive: e.case_sensitive }
+}
+
+priv fn clone_strings(xs: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for i in 0..xs.len() {
+        out.push(xs[i].clone())
+    }
+    out
+}
+
+pub fn clone_briefing(v: Briefing) -> Briefing {
+    Briefing {
+        enabled: v.enabled,
+        backend: v.backend,
+        model: v.model.clone(),
+        ollama_url: v.ollama_url.clone(),
+        min_words: v.min_words,
+        timeout_seconds: v.timeout_seconds,
+        listen: v.listen,
+        listen_seconds: v.listen_seconds,
+        recognizer: v.recognizer.clone(),
+        yes_words: clone_strings(v.yes_words),
+        no_words: clone_strings(v.no_words),
+    }
+}
+
+pub fn clone_settings(s: Settings) -> Settings {
+    let sources = std.Map.new<str, SourceSettings>()
+    let keys = s.sources.keys_view()
+    let vals = s.sources.values_view()
+    for i in 0..s.sources.len() {
+        sources.insert(keys[i].clone(), clone_source_settings(vals[i]))
+    }
+    let origins = clone_strings(s.paired_origins)
+    let dict = Vec.new<Entry>()
+    for i in 0..s.dictionary.len() {
+        dict.push(clone_entry(s.dictionary[i]))
+    }
+    Settings {
+        model: s.model.clone(),
+        voice: s.voice.clone(),
+        speed: s.speed,
+        port: s.port,
+        idle_unload_minutes: s.idle_unload_minutes,
+        code_blocks: s.code_blocks,
+        tables: s.tables,
+        dedupe_seconds: s.dedupe_seconds,
+        sources,
+        paired_origins: origins,
+        dictionary: dict,
+        end_notice: s.end_notice,
+        end_notice_minutes: s.end_notice_minutes,
+        briefing: clone_briefing(s.briefing),
+    }
+}

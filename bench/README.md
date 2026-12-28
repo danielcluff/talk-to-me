@@ -5,7 +5,6 @@ Me's Markdown/chunker path and the Kokoro TTS engine on Apple Silicon.
 
 - `docs/` — the four predetermined Markdown documents
 - `make_docs.py` — regenerates them deterministically
-- `engine_bench.zig` — historical Zig benchmark harness from before the Zig core was removed
 - `blood/` — Blood version (`src/main.blood`, C bridge, `package.blood`)
 - `build_blood.sh` — builds the Blood binary into `zig-out/bin/blood_bench`
 - `app_compare.py` / `app_shell_bench.py` — compare macOS app shells (launch,
@@ -20,22 +19,20 @@ Me's Markdown/chunker path and the Kokoro TTS engine on Apple Silicon.
 ## Run
 
 ```sh
-zig build --release bench
-./zig-out/bin/engine_bench bench/docs/small.md bench/docs/medium.md \
-    bench/docs/large.md bench/docs/xlarge.md
-
-# Blood 0.0.24; the compiler needs its std-store (BLOOD_STD_STORE).
+# Engine archive from blood/build.sh or `zig build engine`.
 BLOOD=/path/to/blood BLOOD_STD_STORE=/path/to/blood/std-store bench/build_blood.sh
 ./zig-out/bin/blood_bench bench/docs/small.md bench/docs/medium.md \
     bench/docs/large.md bench/docs/xlarge.md
 ```
 
-Both binaries link the same `.build/engine/libtalk_engine_all.a` (llama.cpp +
-Metal + the C shim) and synthesize with the same voice (`af_heart`), speed
-(1.0) and seed (42). Audio is counted, not stored or played, so the wall time
-is synthesis time rather than real-time playback. The Blood version's block
-and sentence chunks match the Zig version's chunks exactly on all four
-documents (see `results/talktome_chunks.txt` and `results/blood_chunks.txt`).
+The historical Zig harness was removed with the legacy core; its captured
+runs remain in `results/`. Both benchmark binaries link the same
+`.build/engine/libtalk_engine_all.a` (llama.cpp + Metal + the C shim) and
+synthesize with the same voice (`af_heart`), speed (1.0) and seed (42). Audio
+is counted, not stored or played, so the wall time is synthesis time rather
+than real-time playback. The Blood version's block and sentence chunks match
+the historical Zig chunks exactly on all four documents (see
+`results/talktome_chunks.txt` and `results/blood_chunks.txt`).
 
 ## Results (Apple Silicon, Kokoro 82M, Metal)
 

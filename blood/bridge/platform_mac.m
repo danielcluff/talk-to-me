@@ -312,6 +312,15 @@ int32_t btm_status_init(void) {
     if (g_status_item) return 0;
     if (!NSApp) return -1;
     if (!g_status_controller) g_status_controller = [[BtmStatusController alloc] init];
+    // New status items default to the far left, where macOS parks them under
+    // the notch as soon as the orange microphone indicator appears. Seed a
+    // right-side slot once; Command-drag still wins because existing values
+    // are left untouched.
+    NSString *preferred_key = @"NSStatusItem Preferred Position Item-0";
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:preferred_key] == nil) {
+        [defaults setDouble:1000.0 forKey:preferred_key];
+    }
     g_status_item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
     if (!g_status_item) return -2;
     NSStatusBarButton *button = g_status_item.button;

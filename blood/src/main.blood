@@ -2022,21 +2022,28 @@ fn menu_status_text(s: State) -> str {
     state_summary(s)
 }
 
+fn menu_short_text(raw: str, max_bytes: u64) -> str {
+    if raw.len() <= max_bytes { return raw.clone() }
+    let prefix = talk_core.utf8_prefix(raw, max_bytes)
+    "${prefix}…"
+}
+
 fn build_status_menu(s: State) -> str {
     let items: Vec<StatusMenuItem> = []
-    items.push(StatusMenuItem { label: menu_status_text(s), enabled: false })
+    items.push(StatusMenuItem { label: menu_short_text(menu_status_text(s), 36u64), enabled: false })
     if s.start_error.len() > 0u64 {
-        items.push(StatusMenuItem { label: s.start_error.clone(), enabled: false })
+        items.push(StatusMenuItem { label: menu_short_text(s.start_error, 32u64), enabled: false })
     }
     if s.notice.len() > 0u64 {
-        items.push(StatusMenuItem { label: s.notice.clone(), enabled: false })
+        items.push(StatusMenuItem { label: menu_short_text(s.notice, 27u64), enabled: false })
     }
     if !has_installed_voice(s) {
         for i in 0..s.models.len() {
             let m = s.models[i]
             if m.recommended && m.kind == "voice" {
+                let label = "Download ${m.name} (${model_size_mb(m.size)} MB)…"
                 items.push(StatusMenuItem {
-                    label: "Download ${m.name} (${model_size_mb(m.size)} MB)…"
+                    label: menu_short_text(label, 34u64)
                     action: "settings_models"
                 })
                 break
@@ -2072,7 +2079,7 @@ fn build_status_menu(s: State) -> str {
             let j = queued[i]
             let who = source_name(j.app)
             let name = if who.len() > 0u64 { "✕  ${who}: ${j.preview}" } else { "✕  ${j.preview}" }
-            children.push(StatusMenuLeaf { label: name, action: "remove_job", id: j.id })
+            children.push(StatusMenuLeaf { label: menu_short_text(name, 32u64), action: "remove_job", id: j.id })
         }
     }
     items.push(StatusMenuItem { label: "Queue (${queued.len()})", children: children })

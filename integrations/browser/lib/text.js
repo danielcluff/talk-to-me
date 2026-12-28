@@ -150,7 +150,7 @@
   }
 
   // Split text into speakable chunks, the same way the Talk to Me app does
-  // (src/text/chunk.zig): one sentence per chunk; sentences longer than
+  // (blood/core/chunk.blood): one sentence per chunk; sentences longer than
   // CLAUSE_LEN split at clause boundaries (, ; : dashes); MAX_LEN is the hard
   // cap (then a space); the first chunk is cut at its first clause when long.
   // Short chunks keep first audio and interrupts quick, and keep the page

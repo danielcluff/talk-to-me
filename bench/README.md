@@ -5,7 +5,7 @@ Me's Markdown/chunker path and the Kokoro TTS engine on Apple Silicon.
 
 - `docs/` — the four predetermined Markdown documents
 - `make_docs.py` — regenerates them deterministically
-- `engine_bench.zig` — Zig benchmark (real `markdown.zig` + `chunk.zig` + `te_synthesize`)
+- `engine_bench.zig` — historical Zig benchmark harness from before the Zig core was removed
 - `blood/` — Blood version (`src/main.blood`, C bridge, `package.blood`)
 - `build_blood.sh` — builds the Blood binary into `zig-out/bin/blood_bench`
 - `app_compare.py` / `app_shell_bench.py` — compare macOS app shells (launch,

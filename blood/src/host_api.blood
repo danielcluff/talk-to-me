@@ -1,4 +1,4 @@
-/// API dispatch: the same routes and JSON as `src/server.zig`, transport-independent.
+/// API dispatch: local API routes and JSON, transport-independent.
 namespace talk_host
 
 pub struct ApiRequest {

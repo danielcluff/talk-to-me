@@ -1,4 +1,4 @@
-/// Embedded model catalog (generated from `src/models/catalog.json`).
+/// Embedded model catalog.
 namespace talk_core
 
 pub const catalog_json: str = """

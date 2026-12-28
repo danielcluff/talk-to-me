@@ -1,4 +1,4 @@
-/// JSON wire shapes for the local API (mirrors `src/server.zig` responses).
+/// JSON wire shapes for the local API.
 namespace talk_host
 
 @derive(std.Json)

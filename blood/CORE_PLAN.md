@@ -67,5 +67,6 @@ All six phases are implemented in Blood:
 The only native code left in the shipping app is `engine/` (llama.cpp, Metal
 shaders, TTS/LLM/ASR/audio C/C++ shim), `blood/bridge/engine_shim.c`,
 `blood/bridge/platform_mac.m`, and the tiny wake/exit helper in
-`blood/bridge/bridge.c`. Legacy Zig/Swift app sources remain in the tree for
-reference but are no longer built or linked.
+`blood/bridge/bridge.c`. The legacy Zig core/CLI/integrations (`src/`),
+Swift app (`macos/`), `include/talk.h`, `engine/c_api.h` and the `vendor/md4c`
+submodule have been removed from this branch.

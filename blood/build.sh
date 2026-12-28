@@ -48,8 +48,6 @@ cp -R "$ROOT/integrations" "$APP/Contents/Resources/integrations"
 cp "$ROOT/zig-out/talk-to-me.vsix" "$APP/Contents/Resources/talk-to-me.vsix"
 if [ -f "$ROOT/blood/Resources/AppIcon.icns" ]; then
     cp "$ROOT/blood/Resources/AppIcon.icns" "$APP/Contents/Resources/"
-elif [ -f "$ROOT/macos/Resources/AppIcon.icns" ]; then
-    cp "$ROOT/macos/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 fi
 
 IDENTITY="${TALKTOME_SIGN_IDENTITY:-}"

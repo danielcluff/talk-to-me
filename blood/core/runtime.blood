@@ -32,7 +32,7 @@ pub fn Runtime.set_settings(mut r: Runtime, move s: Settings) fails { UnknownMod
 }
 
 /// Validate and apply a settings patch atomically; returns the updated settings
-/// (JSON is owned by the host). Matches `src/server.zig:patchSettings`.
+/// (JSON is owned by the host). Matches the settings patch rules.
 pub fn Runtime.patch_settings(mut r: Runtime, text: str) -> Result<Settings, SettingsPatchError> {
     let decoded: Option<SettingsPatch> = try { .Some(std.json.decode<SettingsPatch>(text)?) } catch { std.json.Bad { .. } => .None }
     let patch = match decoded {
@@ -152,7 +152,7 @@ pub fn Runtime.settings_json(r: Runtime) -> str {
     settings_to_json(r.settings)
 }
 
-/// Patch structs matching `src/server.zig`.
+/// Patch structs for the settings API.
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 pub struct SettingsPatch {

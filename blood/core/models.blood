@@ -125,3 +125,34 @@ pub struct DiskFile { name: str, size: u64, partial: bool }
 pub fn disk_file(name: str, size: u64) -> DiskFile {
     DiskFile { name: name.clone(), size, partial: name.ends_with(".part") }
 }
+
+pub fn clone_model(m: Model) -> Model {
+    let prefixes = Vec.new<str>()
+    for i in 0..m.voice_prefixes.len() { prefixes.push(m.voice_prefixes[i].clone()) }
+    let contains = Vec.new<str>()
+    for i in 0..m.voice_contains.len() { contains.push(m.voice_contains[i].clone()) }
+    let mm: Option<ModelFile> = match m.mmproj {
+        .Some(f) => .Some(ModelFile { file: f.file.clone(), size: f.size, sha256: f.sha256.clone() }),
+        .None => .None
+    }
+    Model {
+        id: m.id.clone(),
+        kind: m.kind,
+        name: m.name.clone(),
+        description: m.description.clone(),
+        recommended: m.recommended,
+        pipeline: m.pipeline.clone(),
+        repo: m.repo.clone(),
+        revision: m.revision.clone(),
+        model: ModelFile { file: m.model.file.clone(), size: m.model.size, sha256: m.model.sha256.clone() },
+        mmproj: mm,
+        default_voice: m.default_voice.clone(),
+        voice_prefixes: prefixes,
+        voice_contains: contains,
+        supports_speed: m.supports_speed,
+    }
+}
+
+pub fn clone_model_file(f: ModelFile) -> ModelFile {
+    ModelFile { file: f.file.clone(), size: f.size, sha256: f.sha256.clone() }
+}

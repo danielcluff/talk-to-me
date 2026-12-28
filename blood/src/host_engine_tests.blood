@@ -1,0 +1,49 @@
+namespace talk_host
+
+test "engine worker fails uninstalled model jobs cleanly" {
+    provide { std.sys.Host, std.sys.Threads.Live, HostBridge, EngineShim } {
+        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = "${base}/talktm-engine-${std.sys.Process.pid()}"
+        let _ = remove_tree_quiet(tmp)
+        let paths_opt: Option<talk_core.Paths> = try { .Some(talk_core.paths_from(.Some(tmp.clone()), .None)?) } catch { std.Malformed { .. } => .None }
+        let paths = match paths_opt { .Some(p) => p, .None => { assert false; return } }
+        let rt_opt: Option<talk_core.Runtime> = try { .Some(talk_core.Runtime.new(move talk_core.clone_paths(paths), move talk_core.Settings {})?) } catch { std.json.Bad { .. } => .None }
+        let rt = match rt_opt { .Some(v) => v, .None => { assert false; return } }
+        let h_opt = HostHandle.new(HostState { paths, runtime: rt, token: "tok".clone(), allow_shutdown: false })
+        let h = match h_opt { .Some(v) => v, .None => { assert false; return } }
+        assert start_engine(h)
+        let sh = h.state_shared()
+        std.sync.Shared.with_mutex(sh) { mut st =>
+            let res: talk_core.SpeakResult = st.runtime.speak(talk_core.SpeakRequest { text: .Some("hello world".clone()) }) ?? talk_core.SpeakResult.Dropped { reason: "err".clone() }
+            match res {
+                .Queued { .. } => {}
+                _ => assert false
+            }
+        }
+        h.notify_engine()
+        let tries = 0u64
+        let failed = false
+        while tries < 200u64 && !failed {
+            std.sys.Clock.sleep(std.time.millis(10))
+            let f = std.sync.Shared.with_mutex(sh) { mut st =>
+                if st.runtime.history.len() > 0u64 {
+                    assert st.runtime.history[0].state is .Failed
+                    true
+                } else {
+                    false
+                }
+            }
+            failed = f
+        }
+        assert failed
+        let ev = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.events_after(0u64, 32u64) }
+        assert ev.len() >= 4u64
+        let saw_failed = false
+        for i in 0..ev.len() {
+            if ev[i].kind is .ModelState && ev[i].state == "failed" { saw_failed = true }
+        }
+        assert saw_failed
+        std.sync.Shared.release_mutex(move sh)
+        let _ = remove_tree_quiet(tmp)
+    }
+}

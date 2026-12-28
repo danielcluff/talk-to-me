@@ -1,0 +1,437 @@
+/// Loopback HTTP/1.1 API server over std.sys.Net, one thread per connection (max 64).
+namespace talk_host
+
+const max_connections: u32 = 64u32
+const max_request_body: u64 = 4u64 << 20u64
+
+struct HttpHead {
+    method: Method
+    path: str = ""
+    query: str = ""
+    host: str = ""
+    auth: str = ""
+    origin: Option<str> = .None
+    content_length: u64 = 0u64
+    chunked: bool = false
+}
+
+struct ServerArg {
+    host: HostHandle
+    listen_fd: std.os.Fd
+    port: u16
+    conns: std.sync.Shared<std.sync.Atomic<u32>>
+}
+
+struct ConnArg {
+    host: HostHandle
+    fd: std.os.Fd
+    port: u16
+    conns: std.sync.Shared<std.sync.Atomic<u32>>
+}
+
+pub fn port_in_use(port: u16) -> bool needs { std.sys.Net } {
+    let addr = std.sys.SocketAddr.localhost(port)
+    let res: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(addr, .None)
+    match move res {
+        .Ok(fd) => {
+            std.sys.Net.close_quiet(move fd)
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+/// Bind the API port and start the accept thread. Returns false if the port cannot bind.
+pub fn start_server(h: HostHandle, port: u16) -> bool
+    needs { std.sys.Net, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+{
+    let addr = std.sys.SocketAddr.localhost(port)
+    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 64i32 }
+    let l_res: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.listen(addr, opts)
+    let fd = match move l_res {
+        .Ok(v) => v,
+        .Err(_) => return false
+    }
+    let conns = std.sync.Shared.new_atomic<u32>(0u32)
+    let arg = ServerArg { host: h, listen_fd: move fd, port, conns: move conns }
+    let th_opts = std.sys.Thread.Options { name: .Some("talk-http"), stack_bytes: .None }
+    let spawned = std.sys.Thread.spawn(move arg, th_opts, { move a => accept_loop(move a) })
+    match move spawned {
+        .Ok(th) => {
+            let hs = std.hot.box_take<HostShared>(h.box_id)
+            match move hs.server_thread {
+                .Some(old) => { let _ = std.sys.Thread.join(move old) },
+                .None => {}
+            }
+            hs.server_thread = .Some(move th)
+            std.hot.box_put<HostShared>(h.box_id, move hs)
+            true
+        }
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg: lost, error: _ } = move err
+            let ServerArg { host: _h, listen_fd: lost_fd, port: _p, conns: lost_conns } = move lost
+            std.sys.Net.close_quiet(move lost_fd)
+            std.sync.Shared.release_atomic(move lost_conns)
+            false
+        }
+    }
+}
+
+fn accept_loop(move arg: ServerArg)
+    needs { std.sys.Net, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+{
+    let h = arg.host
+    let lfd = move arg.listen_fd
+    let port = arg.port
+    let conns = move arg.conns
+    defer std.sys.Net.close_quiet(move lfd)
+    let threads = Vec.new_linear<std.sys.Thread<()>>()
+    loop {
+        // reap finished connection threads
+        let ti = 0u64
+        while ti < threads.len() {
+            let th_view = threads.view_linear()[ti]
+            if std.sys.Thread.is_finished(th_view) {
+                let old = match threads.try_remove(ti) { .Some(v) => v, .None => break }
+                let _ = std.sys.Thread.join(move old)
+            } else {
+                ti += 1u64
+            }
+        }
+        let count = std.sync.Shared.with(conns, { c => c.load(.Acquire) })
+        if count == 0xFFFF_FFFFu32 {
+            Vec.drain_with(move threads) { move th => { let _ = std.sys.Thread.join(move th) } }
+            std.sync.Shared.release_atomic(move conns)
+            break
+        }
+        let acc: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(lfd)
+        let cfd = match move acc {
+            .Ok(v) => v,
+            .Err(_) => {
+                std.sys.Clock.sleep(std.time.millis(10))
+                continue
+            }
+        }
+        if count >= max_connections {
+            std.sys.Net.close_quiet(move cfd)
+            continue
+        }
+        let _ = std.sync.Shared.with(conns, { c => c.fetch_add(1u32, .AcqRel) })
+        let carg = ConnArg { host: h, fd: move cfd, port, conns: conns.share() }
+        let copts = std.sys.Thread.Options { name: .Some("talk-http-conn"), stack_bytes: .Some(2u64 << 20u64) }
+        let spawned = std.sys.Thread.spawn(move carg, copts, { move a => connection_main(move a) })
+        match move spawned {
+            .Ok(th) => threads.push_linear(move th),
+            .Err(err) => {
+                let std.sys.Thread.SpawnError { arg: lost, error: _ } = move err
+                let ConnArg { host: _ch, fd: lost_fd, port: _cp, conns: lost_conns } = move lost
+                std.sys.Net.close_quiet(move lost_fd)
+                let _ = std.sync.Shared.with(lost_conns, { c => c.fetch_sub(1u32, .AcqRel) })
+                std.sync.Shared.release_atomic(move lost_conns)
+            }
+        }
+    }
+}
+
+fn connection_main(move arg: ConnArg)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+{
+    let h = arg.host
+    let fd = move arg.fd
+    let port = arg.port
+    let conns = move arg.conns
+    defer std.sys.Net.close_quiet(move fd)
+    defer {
+        let _ = std.sync.Shared.with(conns, { c => c.fetch_sub(1u32, .AcqRel) })
+        std.sync.Shared.release_atomic(move conns)
+    }
+    let _ = serve_connection(h, fd, port)
+}
+
+fn find_header_end(bytes: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i + 3u64 < bytes.len {
+        if bytes[i] == 13u8 && bytes[i + 1u64] == 10u8 && bytes[i + 2u64] == 13u8 && bytes[i + 3u64] == 10u8 {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+fn parse_head(head_text: str) -> Option<HttpHead> {
+    let lines = std.text.split(head_text, "\r\n")
+    if lines.len() == 0u64 { return .None }
+    let req_line = lines[0]
+    let sp1_opt: Option<u64> = try { .Some(std.text.find(req_line, " ")?) } catch { std.NotFound { .. } => .None }
+    let sp1 = match sp1_opt { .Some(v) => v, .None => return .None }
+    let rest = req_line[sp1 + 1u64..req_line.len()]
+    let sp2_opt: Option<u64> = try { .Some(std.text.find(rest, " ")?) } catch { std.NotFound { .. } => .None }
+    let sp2 = match sp2_opt { .Some(v) => v, .None => return .None }
+    let method_s = req_line[0..sp1]
+    let target = rest[0..sp2]
+    let method = if method_s == "GET" { Method.Get }
+        else if method_s == "POST" { Method.Post }
+        else if method_s == "PATCH" { Method.Patch }
+        else if method_s == "DELETE" { Method.Delete }
+        else { return .None }
+    let q_opt: Option<u64> = try { .Some(std.text.find(target, "?")?) } catch { std.NotFound { .. } => .None }
+    let path = match q_opt { .Some(q) => target[0..q], .None => target }
+    let query = match q_opt { .Some(q) => target[q + 1u64..target.len()], .None => "" }
+    let head = HttpHead { method, path: path.clone(), query: query.clone() }
+    let i = 1u64
+    while i < lines.len() {
+        let line = lines[i]
+        i += 1u64
+        let colon_opt: Option<u64> = try { .Some(std.text.find(line, ":")?) } catch { std.NotFound { .. } => .None }
+        let colon = match colon_opt { .Some(v) => v, .None => continue }
+        let name = line[0..colon]
+        let value = line[colon + 1u64..line.len()].trim()
+        if eql_ci(name, "host") { head.host = value.clone() }
+        else if eql_ci(name, "authorization") { head.auth = value.clone() }
+        else if eql_ci(name, "origin") { head.origin = .Some(value.clone()) }
+        else if eql_ci(name, "content-length") {
+            head.content_length = parse_u64_text(value) ?? 0u64
+        }
+        else if eql_ci(name, "transfer-encoding") {
+            if std.text.eq_ignore_ascii_case(value, "chunked") { head.chunked = true }
+        }
+    }
+    .Some(head)
+}
+
+fn status_reason(status: u16) -> str {
+    match status {
+        200u16 => "OK",
+        202u16 => "Accepted",
+        400u16 => "Bad Request",
+        401u16 => "Unauthorized",
+        403u16 => "Forbidden",
+        404u16 => "Not Found",
+        409u16 => "Conflict",
+        410u16 => "Gone",
+        413u16 => "Payload Too Large",
+        422u16 => "Unprocessable Entity",
+        429u16 => "Too Many Requests",
+        500u16 => "Internal Server Error",
+        503u16 => "Service Unavailable",
+        _ => "OK"
+    }
+}
+
+fn send_json_response(fd: std.os.Fd, resp: ApiResponse) -> bool needs { std.sys.Net } {
+    let head = "HTTP/1.1 ${resp.status} ${status_reason(resp.status)}\r\nContent-Type: application/json\r\nContent-Length: ${resp.body.len()}\r\nConnection: close\r\n\r\n"
+    let hb: [u8] = head
+    let bb: [u8] = resp.body
+    let r = try {
+        std.sys.Net.send(fd, hb)?
+        std.sys.Net.send(fd, bb)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    r
+}
+
+fn host_allowed(host: str, port: u16) -> bool {
+    let want1 = "127.0.0.1:${port}"
+    let want2 = "localhost:${port}"
+    host == want1 || host == want2
+}
+
+fn send_simple_error(fd: std.os.Fd, status: u16, msg: str) -> bool needs { std.sys.Net } {
+    send_json_response(fd, json_error(status, msg))
+}
+
+fn serve_connection(h: HostHandle, fd: std.os.Fd, port: u16) -> bool
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, EngineShim, HostBridge, std.os.Libc }
+{
+    let buf = std.bytes.Bytes.with_capacity(8192u64)
+    let scanned = 0u64
+    let header_end_opt: Option<u64> = .None
+    while buf.len() < (1u64 << 20u64) {
+        let got_res: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut buf, 8192u64)
+        let got = match move got_res { .Ok(v) => v, .Err(_) => return false }
+        if got == 0u64 { return false }
+        let b: [u8] = buf.view_of()
+        let from = if scanned > 3u64 { scanned - 3u64 } else { 0u64 }
+        match find_header_end(b, from) {
+            .Some(idx) => { header_end_opt = .Some(idx); break }
+            .None => { scanned = buf.len() }
+        }
+    }
+    let header_end = match header_end_opt {
+        .Some(v) => v,
+        .None => { let _ = send_simple_error(fd, 400u16, "bad request"); return false }
+    }
+    let raw: [u8] = buf.view_of()
+    let head_opt: Option<str> = try { .Some(std.text.from_utf8_slice(raw[0..header_end])?) } catch { std.Malformed { .. } => .None }
+    let head_text = match head_opt { .Some(v) => v, .None => { let _ = send_simple_error(fd, 400u16, "bad request"); return false } }
+    let parsed_opt = parse_head(head_text)
+    let head = match parsed_opt { .Some(v) => v, .None => { let _ = send_simple_error(fd, 400u16, "bad request"); return false } }
+    if !host_allowed(head.host, port) {
+        let _ = send_simple_error(fd, 403u16, "bad host")
+        return false
+    }
+    // Public pairing endpoints (no master token yet).
+    if head.method is .Post && head.path == "/v1/pair" {
+        let wall_ns = std.time.wall_ns()
+        let now_ms = wall_ns / 1_000_000i64
+        let res = pair_request(h, head.origin, now_ms)
+        let resp: ApiResponse = match move res {
+            .Ok(body) => json_of(202u16, body),
+            .Err(e) => {
+                let status: u16 = if e is .Waiting || e is .Cooling { 429u16 } else { 403u16 }
+                json_error(status, pair_error_message(e))
+            }
+        }
+        let _ = send_json_response(fd, resp)
+        return true
+    }
+    if head.method is .Get && head.path.starts_with("/v1/pair/") {
+        let rest = head.path[9u64..head.path.len()]
+        let slash: Option<u64> = try { .Some(std.text.find(rest, "/")?) } catch { std.NotFound { .. } => .None }
+        if slash is .None {
+            let id = match parse_u64_text(rest) { .Some(v) => if v <= 0xFFFF_FFFFu64 { v.to_u32() } else { 0u32 }, .None => 0u32 }
+            if parse_u64_text(rest) is .None {
+                let _ = send_simple_error(fd, 400u16, "bad pairing id")
+                return true
+            }
+            let secret = query_param(head.query, "secret")
+            let sec = match secret {
+                .Some(v) => v,
+                .None => { let _ = send_simple_error(fd, 401u16, "secret required"); return true }
+            }
+            let body = pair_status(h, id, sec)
+            let _ = send_json_response(fd, json_of(200u16, body))
+            return true
+        }
+    }
+    let token = host_token(h)
+    let public = head.method is .Get && head.path == "/v1/health"
+    let mut_auth = false
+    match head.origin {
+        .Some(origin) => {
+            if !is_extension_origin(origin) || !origin_paired(h, origin) {
+                let _ = send_simple_error(fd, 403u16, "this origin is not paired with Talk to Me")
+                return false
+            }
+        }
+        .None => {}
+    }
+    if !public {
+        if (head.origin is .None) && token_ok(token, head.auth) {
+            // master token
+        } else {
+            let ext_origin_opt = extension_for_token(h, head.auth)
+            let ext_origin = match ext_origin_opt {
+                .Some(v) => v,
+                .None => {
+                    let _ = send_simple_error(fd, 401u16, "missing or bad token")
+                    return false
+                }
+            }
+            match head.origin {
+                .Some(o) => if o != ext_origin {
+                    let _ = send_simple_error(fd, 403u16, "this token belongs to another extension")
+                    return false
+                },
+                .None => {}
+            }
+            if !origin_paired(h, ext_origin) {
+                let _ = send_simple_error(fd, 401u16, "this extension was unpaired")
+                return false
+            }
+            if !extension_allowed(head.method, head.path) {
+                let _ = send_simple_error(fd, 403u16, "not allowed for a browser extension")
+                return false
+            }
+        }
+    }
+    if head.method is .Get && head.path == "/v1/events" {
+        return serve_events(h, fd)
+    }
+    // Read the body (bytes), bounded to 4 MB.
+    let body_start = header_end + 4u64
+    if head.content_length > max_request_body {
+        let _ = send_simple_error(fd, 413u16, "body too large")
+        return false
+    }
+    if head.method is .Post || head.method is .Patch || head.method is .Delete {
+        if head.content_length > 0u64 {
+            let total = body_start + head.content_length
+            while buf.len() < total && buf.len() < max_request_body + body_start {
+                let got_res: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut buf, 8192u64)
+                let got = match move got_res { .Ok(v) => v, .Err(_) => return false }
+                if got == 0u64 { break }
+            }
+        }
+    }
+    let raw_body: [u8] = buf.view_of()
+    let body_end = if body_start + head.content_length <= raw_body.len { body_start + head.content_length } else { raw_body.len }
+    let body_bytes = raw_body[body_start..body_end]
+    if head.method is .Post && head.path == "/v1/briefing/answer-audio" {
+        let resp = answer_audio_route(h, head.query, body_bytes)
+        let _ = send_json_response(fd, resp)
+        return true
+    }
+    let body_str_opt: Option<str> = if body_bytes.len == 0u64 { .Some("".clone()) } else {
+        try { .Some(std.text.from_utf8_slice(body_bytes)?) } catch { std.Malformed { .. } => .None }
+    }
+    let body_str = match body_str_opt {
+        .Some(v) => v,
+        .None => {
+            let _ = send_simple_error(fd, 400u16, "invalid JSON body")
+            return false
+        }
+    }
+    let resp = dispatch(h, ApiRequest { method: head.method, path: head.path, query: head.query, body: body_str })
+    let _ = send_json_response(fd, resp)
+    if resp.shutdown {
+        std.sys.Clock.sleep(std.time.millis(200))
+        provide { std.os.Libc } { std.os.exit(0u8) }
+    }
+    true
+}
+
+fn serve_events(h: HostHandle, fd: std.os.Fd) -> bool
+    needs { std.sys.Net, std.sys.Clock, HostBridge }
+{
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+    let hb: [u8] = header
+    let ok = try { std.sys.Net.send(fd, hb)?; true } catch { std.sys.IoError { .. } => false }
+    if !ok { return false }
+    let hello = ": connected\n\n"
+    let x: [u8] = hello
+    let _ = try { std.sys.Net.send(fd, x)?; true } catch { std.sys.IoError { .. } => false }
+    let sh = h.state_shared()
+    defer std.sync.Shared.release_mutex(move sh)
+    let after = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.current_seq() }
+    let last_ping = std.sys.Clock.now()
+    loop {
+        let ev = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.events_after(after, 64u64) }
+        if ev.len() > 0u64 {
+            for i in 0..ev.len() {
+                let e = ev[i]
+                after = e.seq
+                let name = talk_core.event_kind_name(e.kind)
+                let js = event_json(e)
+                let frame = "event: ${name}\ndata: ${js}\n\n"
+                let fb: [u8] = frame
+                let sent = try { std.sys.Net.send(fd, fb)?; true } catch { std.sys.IoError { .. } => false }
+                if !sent { return false }
+            }
+            continue
+        }
+        let now = std.sys.Clock.now()
+        if now - last_ping >= 15_000_000_000u64 {
+            let ping = ": ping\n\n"
+            let pb: [u8] = ping
+            let sent = try { std.sys.Net.send(fd, pb)?; true } catch { std.sys.IoError { .. } => false }
+            if !sent { return false }
+            last_ping = now
+        }
+        std.sys.Clock.sleep(std.time.millis(150))
+    }
+    true
+}

@@ -1,0 +1,178 @@
+/// Shared host state: one Runtime behind a mutex, plus audio output ownership.
+namespace talk_host
+
+pub shareable extern service HostBridge {
+    fn btm_wake_notify() = "btm_wake_notify"
+}
+
+pub struct AudioResource {
+    handle: u64 = 0
+    rate: u32 = 0
+    channels: u32 = 1
+}
+
+pub struct AsrResource {
+    handle: u64 = 0
+    id: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum PairStatus { Pending, Approved, Denied }
+
+pub struct PairEntry {
+    id: u32 = 0
+    origin: str = ""
+    secret: str = ""
+    code: str = ""
+    created_ms: i64 = 0
+    token: str = ""
+    status: PairStatus = .Pending
+}
+
+pub struct DeniedEntry { origin_hash: u64 = 0, until_ms: i64 = 0 }
+
+@derive(std.Json)
+pub struct ExtensionEntry { origin: str = "", token_sha256: str = "" }
+
+pub struct HostState {
+    paths: talk_core.Paths
+    runtime: talk_core.Runtime
+    token: str
+    allow_shutdown: bool = false
+    // background work bookkeeping
+    shutdown: bool = false
+    download_model: str = ""
+    download_done: u64 = 0
+    download_total: u64 = 0
+    download_active: bool = false
+    download_cancel: bool = false
+    download_error: str = ""
+    llm_last_ms: i64 = 0
+    llm_id: str = ""
+    asr_id: str = ""
+    extensions: Vec<ExtensionEntry> = []
+    extensions_loaded: bool = false
+    pairing_items: Vec<PairEntry> = []
+    pairing_next_id: u32 = 1
+    pairing_denied: Vec<DeniedEntry> = []
+}
+
+pub struct HostShared {
+    state: std.sync.Shared<std.sync.Mutex<HostState>>
+    audio: std.sync.Shared<std.sync.Mutex<AudioResource>>
+    asr: std.sync.Shared<std.sync.Mutex<AsrResource>>
+    wake_tx: std.sync.Sink<u8>
+    wake_rx: Option<std.sync.Channel<u8>>
+    engine_thread: Option<std.sys.Thread<()>> = .None
+    server_thread: Option<std.sys.Thread<()>> = .None
+}
+
+@derive(Copy, Eq)
+pub struct HostHandle {
+    box_id: u64
+}
+
+pub fn HostHandle.new(move st: HostState) -> Option<HostHandle> {
+    let wake = std.sync.Channel.new<u8>(1u64)
+    let tx = wake.sink()
+    let state = std.sync.Shared.new_mutex(move st)
+    let audio = std.sync.Shared.new_mutex(AudioResource {})
+    let asr = std.sync.Shared.new_mutex(AsrResource {})
+    let hs = HostShared { state: move state, audio: move audio, asr: move asr, wake_tx: move tx, wake_rx: .Some(move wake), engine_thread: .None, server_thread: .None }
+    let res = std.hot.try_box_new_shared<HostShared>(move hs)
+    match move res {
+        .Ok(id) => .Some(HostHandle { box_id: id }),
+        .Err(lost) => {
+            let HostShared { state: lost_state, audio: lost_audio, asr: lost_asr, wake_tx: lost_tx, wake_rx: lost_rx, engine_thread: lost_th, server_thread: lost_sth } = move lost
+            match move lost_th {
+                .Some(th) => { let _ = std.sys.Thread.join(move th) },
+                .None => {}
+            }
+            match move lost_sth {
+                .Some(th) => { let _ = std.sys.Thread.join(move th) },
+                .None => {}
+            }
+            std.sync.Sink.release(move lost_tx)
+            match move lost_rx {
+                .Some(ch) => std.sync.Channel.close_drain(move ch) { move _x => {} },
+                .None => {}
+            }
+            std.sync.Shared.release_mutex(move lost_audio)
+            std.sync.Shared.release_mutex_with(move lost_asr) { move v => std.text.clear(mut v.id) }
+            std.sync.Shared.release_mutex(move lost_state)
+            .None
+        }
+    }
+}
+
+pub fn HostHandle.raw(h: HostHandle) -> u64 { h.box_id }
+
+pub fn HostHandle.take_wake_channel(h: HostHandle) -> Option<std.sync.Channel<u8>> {
+    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let ch = std.mem.replace(mut hs.wake_rx, .None)
+    std.hot.box_put<HostShared>(h.box_id, move hs)
+    ch
+}
+
+pub fn HostHandle.notify_engine(h: HostHandle) {
+    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let _ = hs.wake_tx.try_send(1u8)
+    std.hot.box_put<HostShared>(h.box_id, move hs)
+}
+
+pub fn HostHandle.state_shared(h: HostHandle) -> std.sync.Shared<std.sync.Mutex<HostState>> {
+    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let state = hs.state.share()
+    std.hot.box_put<HostShared>(h.box_id, move hs)
+    state
+}
+
+pub fn HostHandle.audio_shared(h: HostHandle) -> std.sync.Shared<std.sync.Mutex<AudioResource>> {
+    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let audio = hs.audio.share()
+    std.hot.box_put<HostShared>(h.box_id, move hs)
+    audio
+}
+
+pub fn HostHandle.asr_shared(h: HostHandle) -> std.sync.Shared<std.sync.Mutex<AsrResource>> {
+    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let asr = hs.asr.share()
+    std.hot.box_put<HostShared>(h.box_id, move hs)
+    asr
+}
+
+/// AudioQueue pulls samples from the runtime through this exported C ABI function.
+@export("btm_audio_pull")
+pub fn audio_pull_export(host: u64, mut out: [f32]) -> u64 {
+    provide { std.sys.Clock.Live } {
+        let wall_ns = std.time.wall_ns()
+        let mono_ns: u64 = std.sys.Clock.now()
+        let wall_ms = wall_ns / 1_000_000i64
+        let mono_ms = (mono_ns / 1_000_000u64).to_i64()
+        let h = HostHandle { box_id: host }
+        let sh = h.state_shared()
+        let pulled = std.sync.Shared.with_mutex(sh) { mut st =>
+            st.runtime.set_clock(wall_ms, mono_ms)
+            let ch = if st.runtime.channels > 0u32 { st.runtime.channels.to_u64() } else { 1u64 }
+            let frames = out.len() / ch
+            let total = frames * ch
+            let tmp = Vec.filled<f32>(total, 0.0f32)
+            let n = st.runtime.pull(mut tmp.slice_mut(0u64, total), frames)
+            (n, tmp)
+        }
+        std.sync.Shared.release_mutex(move sh)
+        let n = pulled.0
+        let src = pulled.1
+        let copied = if out.len() < src.len() { out.len() } else { src.len() }
+        let k: u64 = 0u64
+        while k < copied {
+            out[k] = src[k]
+            k += 1u64
+        }
+        n
+    }
+}
+
+pub fn wake_ui() needs { HostBridge } {
+    HostBridge.btm_wake_notify()
+}

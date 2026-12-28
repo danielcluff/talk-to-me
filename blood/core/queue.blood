@@ -880,3 +880,44 @@ pub fn Runtime.voice_views(r: Runtime) -> Vec<VoiceView> {
     }
     out
 }
+
+pub fn job_state_name(s: JobState) -> str {
+    match s {
+        .Queued => "queued",
+        .Playing => "playing",
+        .Done => "done",
+        .Skipped => "skipped",
+        .Stopped => "stopped",
+        .Interrupted => "interrupted",
+        .Replaced => "replaced",
+        .Removed => "removed",
+        .Failed => "failed",
+    }
+}
+
+pub fn policy_name(p: Policy) -> str {
+    match p {
+        .Queue => "queue",
+        .Interrupt => "interrupt",
+        .Replace => "replace",
+        .DropIfBusy => "drop_if_busy",
+    }
+}
+
+pub fn kind_name(k: Kind) -> str {
+    match k {
+        .Read => "read",
+        .Reply => "reply",
+        .Message => "message",
+        .Briefing => "briefing",
+        .Report => "report",
+        .Article => "article",
+    }
+}
+
+pub fn format_name(f: Format) -> str {
+    match f {
+        .Markdown => "markdown",
+        .Text => "text",
+    }
+}

@@ -1,0 +1,142 @@
+/// Host-side persistence for settings, token, history and extensions.
+namespace talk_host
+
+pub fn paths_from_env() -> Option<talk_core.Paths> needs { std.sys.Env } {
+    let th = std.sys.Env.var("TALKTOME_HOME")
+    let home = std.sys.Env.var("HOME")
+    let res: Option<talk_core.Paths> = try {
+        .Some(talk_core.paths_from(th, home)?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+    res
+}
+
+pub fn load_settings(paths: talk_core.Paths) -> talk_core.Settings needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try {
+        .Some(std.sys.Fs.read_text(paths.settings)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    match raw_opt {
+        .Some(raw) => if raw.len <= (1u64 << 20u64) { talk_core.settings_from_json(raw) } else { talk_core.Settings {} },
+        .None => talk_core.Settings {}
+    }
+}
+
+pub fn save_settings(paths: talk_core.Paths, s: talk_core.Settings) -> bool needs { std.sys.Fs } {
+    let r = try { std.sys.Fs.make_dir_all(paths.root)?; true } catch { std.sys.IoError { .. } => false }
+    if !r { return false }
+    let json = talk_core.settings_to_json(s)
+    let bytes: [u8] = json
+    let ok = try { std.sys.Fs.write_atomic(paths.settings, bytes)?; true } catch { std.sys.IoError { .. } => false }
+    ok
+}
+
+pub fn write_private_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let af_opt: Option<std.sys.AtomicFile> = try {
+        .Some(std.sys.AtomicFile.create(path, 0o600)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let af = match af_opt {
+        .Some(v) => v,
+        .None => return false
+    }
+    let wrote = try {
+        af.write_all(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !wrote {
+        af.abort()
+        return false
+    }
+    let committed = try {
+        af.commit()?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    committed
+}
+
+pub fn read_token(paths: talk_core.Paths) -> Option<str> needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try {
+        .Some(std.sys.Fs.read_text(paths.token)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    match raw_opt {
+        .Some(raw) => if raw.len <= 256u64 { .Some(talk_core.trim_token(raw).clone()) } else { .None },
+        .None => .None
+    }
+}
+
+pub fn load_or_create_token(paths: talk_core.Paths) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    let raw_opt: Option<str> = try {
+        .Some(std.sys.Fs.read_text(paths.token)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    match raw_opt {
+        .Some(data) => {
+            if talk_core.token_is_valid(data) {
+                return .Some(talk_core.trim_token(data).clone())
+            }
+        }
+        .None => {}
+    }
+    let made = try { std.sys.Fs.make_dir_all(paths.root)?; true } catch { std.sys.IoError { .. } => false }
+    if !made { return .None }
+    let raw_opt: Option<Vec<u8>> = try { .Some(std.sys.Random.bytes(32u64)?) } catch { std.os.Errno { .. } => .None }
+    let raw = match raw_opt {
+        .Some(v) => v,
+        .None => return .None
+    }
+    let hex = talk_core.token_hex(raw.view_of())
+    if !write_private_text(paths.token, hex) { return .None }
+    .Some(hex)
+}
+
+pub fn load_history(paths: talk_core.Paths, mut rt: talk_core.Runtime) needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try {
+        .Some(std.sys.Fs.read_text("${paths.root}/history.json")?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    match raw_opt {
+        .Some(raw) => if raw.len <= (32u64 << 20u64) { rt.load_history_json(raw) },
+        .None => {}
+    }
+}
+
+pub fn write_json_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let bytes: [u8] = text
+    try { std.sys.Fs.write_atomic(path, bytes)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn read_text_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let got: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    got
+}
+
+pub fn remove_tree_quiet(path: str) -> bool needs { std.sys.Fs } {
+    let got: bool = try {
+        std.sys.Fs.remove_tree(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    got
+}

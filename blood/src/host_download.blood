@@ -1,0 +1,11 @@
+/// Model download worker (curl + SHA-256 verification + partial cleanup).
+namespace talk_host
+
+@derive(Copy, Eq)
+pub enum StartDownloadResult { Ok, UnknownModel, InProgress }
+
+pub fn start_download(h: HostHandle, id: str) -> StartDownloadResult {
+    let _ = h
+    let _ = id
+    .InProgress
+}

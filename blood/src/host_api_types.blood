@@ -1,0 +1,214 @@
+/// JSON wire shapes for the local API (mirrors `src/server.zig` responses).
+namespace talk_host
+
+@derive(std.Json)
+pub struct ApiErrorBody {
+    error: str
+}
+
+@derive(std.Json)
+pub struct HealthBody {
+    ok: bool = true
+    version: str = "0.1.0"
+    model: str = ""
+    model_state: str = ""
+    queued: u64 = 0
+    state: str = ""
+    @std.Json(omit_empty: true) proof: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct PlayerBody {
+    state: str = "idle"
+    @std.Json(omit_empty: true) job: Option<u64> = .None
+    app: str = ""
+    label: str = ""
+    index: u64 = 0
+    count: u64 = 0
+    queued: u64 = 0
+    model: str = ""
+    model_state: str = ""
+    model_error: str = ""
+}
+
+@derive(std.Json)
+pub struct JobViewBody {
+    id: u64
+    app: str
+    label: str
+    preview: str
+    chunks: u64
+    state: str
+    @std.Json(omit_empty: true) index: Option<u64> = .None
+    @std.Json(omit_empty: true) finished_ms: Option<i64> = .None
+    has_text: bool = true
+}
+
+@derive(std.Json)
+pub struct JobListBody { jobs: Vec<JobViewBody> }
+
+@derive(std.Json)
+pub struct JobDetailBody { job: JobViewBody, text: str }
+
+@derive(std.Json)
+pub struct SpeakedQueued {
+    job_id: str
+    chunks: u64
+    position: u64
+}
+
+@derive(std.Json)
+pub struct SpeakDropped { dropped: str }
+
+@derive(std.Json)
+pub struct SpeakSummarizing { summarizing: bool = true }
+
+@derive(std.Json)
+pub struct OkBody { ok: bool = true }
+
+@derive(std.Json)
+pub struct OkModelBody {
+    ok: bool = true
+    model: str
+    @std.Json(omit_empty: true) used_for: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct DiskFileBody {
+    name: str = ""
+    size: u64 = 0
+    partial: bool = false
+}
+
+@derive(std.Json)
+pub struct DownloadBody {
+    done: u64 = 0
+    total: u64 = 0
+    active: bool = false
+    error: str = ""
+}
+
+@derive(std.Json)
+pub struct ModelInfoBody {
+    id: str = ""
+    kind: str = "voice"
+    name: str = ""
+    description: str = ""
+    recommended: bool = false
+    size: u64 = 0
+    installed: bool = false
+    active: bool = false
+    loaded: bool = false
+    dir: str = ""
+    disk_bytes: u64 = 0
+    partial_bytes: u64 = 0
+    files: Vec<DiskFileBody> = []
+    @std.Json(omit_empty: true) download: Option<DownloadBody> = .None
+}
+
+@derive(std.Json)
+pub struct ModelListBody { models: Vec<ModelInfoBody> }
+
+@derive(std.Json)
+pub struct VoiceInfoBody {
+    name: str = ""
+    accent: str = ""
+    gender: str = ""
+    default: bool = false
+}
+
+@derive(std.Json)
+pub struct VoiceListBody {
+    model: str = ""
+    voices: Vec<VoiceInfoBody> = []
+}
+
+@derive(std.Json)
+pub struct AwaitingBody { awaiting_answer: bool = false }
+
+@derive(std.Json)
+pub struct AnswerResultBody { result: str }
+
+@derive(std.Json)
+pub struct HeardAnswerBody {
+    transcript: str = ""
+    @std.Json(omit_empty: true) answer: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct PairPendingBody {
+    id: u32 = 0
+    origin: str = ""
+    code: str = ""
+}
+
+@derive(std.Json)
+pub struct PairListBody {
+    pending: Vec<PairPendingBody> = []
+    paired: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct PairRequestBody {
+    pair_id: u32 = 0
+    secret: str = ""
+    code: str = ""
+}
+
+@derive(std.Json)
+pub struct PairStatusBody {
+    status: str = "unknown"
+    @std.Json(omit_empty: true) token: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct PairDecisionBody {
+    ok: bool = true
+    origin: str = ""
+    approved: bool = false
+}
+
+@derive(std.Json)
+pub struct EventJsonBody {
+    seq: u64 = 0
+    @std.Json(rename: "type") kind: str = ""
+    @std.Json(omit_empty: true) job: Option<str> = .None
+    index: u32 = 0
+    count: u32 = 0
+    state: str = ""
+}
+
+@derive(std.Json)
+pub struct SpeakBody {
+    kind: talk_core.Kind = .Read
+    @std.Json(omit_empty: true) text: Option<str> = .None
+    @std.Json(omit_empty: true) chunks: Option<Vec<str>> = .None
+    format: talk_core.Format = .Markdown
+    source: talk_core.Source = talk_core.Source {}
+    @std.Json(omit_empty: true) voice: Option<str> = .None
+    @std.Json(omit_empty: true) speed: Option<f32> = .None
+    policy: talk_core.Policy = .Queue
+}
+
+@derive(std.Json)
+pub struct FileBody {
+    path: str
+    @std.Json(omit_empty: true) voice: Option<str> = .None
+    @std.Json(omit_empty: true) speed: Option<f32> = .None
+    policy: talk_core.Policy = .Interrupt
+    source: talk_core.Source = talk_core.Source { app: "file", label: "", session: "" }
+}
+
+@derive(std.Json)
+pub struct AnswerBody { answer: str = "" }
+
+@derive(std.Json)
+pub struct ForgetBody { origin: str = "" }
+
+@derive(std.Json)
+pub struct TestBriefBody {
+    @std.Json(omit_empty: true) text: Option<str> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Method { Get, Post, Patch, Delete }

@@ -1,0 +1,159 @@
+/// Host model filesystem views and operations (disk usage, install checks, deletes).
+namespace talk_host
+
+pub struct ModelSnapshot {
+    models: Vec<talk_core.Model>
+    models_root: str
+    settings_model: str
+    summary_model: str
+    backend: talk_core.Backend
+    recognizer: str
+    engine_model: str
+    loaded: bool
+    llm_id: str
+    download_model: str
+    download_done: u64
+    download_total: u64
+    download_active: bool
+    download_error: str
+}
+
+pub fn model_kind_name(k: talk_core.ModelKind) -> str {
+    match k {
+        .Voice => "voice",
+        .Summary => "summary",
+        .Listening => "listening",
+    }
+}
+
+pub fn file_size(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None }
+    match st_opt {
+        .Some(st) => if st.kind is std.sys.FileKind.File { .Some(st.len) } else { .None },
+        .None => .None
+    }
+}
+
+pub fn snapshot_models(h: HostHandle) -> ModelSnapshot {
+    let sh = h.state_shared()
+    let snap = std.sync.Shared.with_mutex(sh) { mut st =>
+        let models = Vec.new<talk_core.Model>()
+        for i in 0..st.runtime.catalog.models.len() {
+            models.push(talk_core.clone_model(st.runtime.catalog.models[i]))
+        }
+        ModelSnapshot {
+            models,
+            models_root: st.paths.models.clone(),
+            settings_model: st.runtime.settings.model.clone(),
+            summary_model: st.runtime.settings.briefing.model.clone(),
+            backend: st.runtime.settings.briefing.backend,
+            recognizer: st.runtime.settings.briefing.recognizer.clone(),
+            engine_model: if st.runtime.load_state is .Loaded { st.runtime.engine_model.clone() } else { "" },
+            loaded: st.runtime.load_state is .Loaded,
+            llm_id: st.llm_id.clone(),
+            download_model: st.download_model.clone(),
+            download_done: st.download_done,
+            download_total: st.download_total,
+            download_active: st.download_active,
+            download_error: st.download_error.clone(),
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    snap
+}
+
+pub fn disk_files(dir: str) -> Vec<DiskFileBody> needs { std.sys.Fs } {
+    let out = Vec.new<DiskFileBody>()
+    let entries_opt: Option<Vec<std.sys.DirEntry>> = try {
+        .Some(std.sys.Fs.list(dir)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let entries = match entries_opt {
+        .Some(v) => v,
+        .None => return out
+    }
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if !(e.kind is std.sys.FileKind.File) { continue }
+        let full = talk_core.path_join(dir, e.name)
+        match file_size(full) {
+            .Some(sz) => out.push(DiskFileBody { name: e.name.clone(), size: sz, partial: e.name.ends_with(".part") }),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn model_views(h: HostHandle) -> Vec<ModelInfoBody> needs { std.sys.Fs } {
+    let snap = snapshot_models(h)
+    let out = Vec.new<ModelInfoBody>()
+    for i in 0..snap.models.len() {
+        let m = snap.models[i]
+        let lp = talk_core.local_paths(snap.models_root, m)
+        let files = disk_files(lp.dir)
+        let disk = 0u64
+        let partial = 0u64
+        for k in 0..files.len() {
+            disk += files[k].size
+            if files[k].partial { partial += files[k].size }
+        }
+        let active = match m.kind {
+            .Voice => m.id == snap.settings_model,
+            .Summary => (snap.backend is .Local) && m.id == snap.summary_model,
+            .Listening => m.id == snap.recognizer,
+        }
+        let downloaded = m.id == snap.download_model
+        let download: Option<DownloadBody> = if downloaded {
+            .Some(DownloadBody { done: snap.download_done, total: snap.download_total, active: snap.download_active, error: snap.download_error.clone() })
+        } else {
+            .None
+        }
+        let mm_size: Option<u64> = match m.mmproj {
+            .Some(mm) => file_size(lp.mmproj),
+            .None => .None
+        }
+        out.push(ModelInfoBody {
+            id: m.id.clone(),
+            kind: model_kind_name(m.kind).clone(),
+            name: m.name.clone(),
+            description: m.description.clone(),
+            recommended: m.recommended,
+            size: talk_core.model_total_size(m),
+            installed: talk_core.is_installed(m, file_size(lp.model), mm_size),
+            active,
+            loaded: snap.loaded && m.id == snap.engine_model || m.id == snap.llm_id,
+            dir: lp.dir,
+            disk_bytes: disk,
+            partial_bytes: partial,
+            files,
+            download,
+        })
+    }
+    out
+}
+
+pub fn find_model(clones: Vec<talk_core.Model>, id: str) -> Option<talk_core.Model> {
+    for i in 0..clones.len() {
+        if clones[i].id == id { return .Some(talk_core.clone_model(clones[i])) }
+    }
+    .None
+}
+
+pub fn clean_partials(dir: str) -> bool needs { std.sys.Fs } {
+    let files = disk_files(dir)
+    let ok = true
+    for i in 0..files.len() {
+        if files[i].partial {
+            let full = talk_core.path_join(dir, files[i].name)
+            let removed = try { std.sys.Fs.remove(full)?; true } catch { std.sys.IoError { .. } => false }
+            if !removed { return false }
+        }
+    }
+    ok
+}
+
+pub fn remove_model_dir(dir: str) -> bool needs { std.sys.Fs } {
+    let ok = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+    ok
+}

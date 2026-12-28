@@ -1,0 +1,77 @@
+/// Blood version of the `talktome` CLI (headless server + client commands).
+namespace talktome_cli
+
+fn eprint(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+}
+
+fn print_line(line: str) needs { std.sys.Stdio } {
+    let out = line.clone()
+    out.push("\n")
+    let b: [u8] = out
+    let _ok: bool = try { std.sys.Stdio.write_out(b)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.Threads.Live, talk_host.EngineShim, talk_host.HostBridge, std.os.Libc, std.os.Argv } {
+        let all = std.os.args()
+        let args = Vec.new<str>()
+        let start = if all.len() > 1u64 && all[0].ends_with("talktome_cli") || (all.len() > 0u64 && all[0].contains("/")) { 1u64 } else { 0u64 }
+        for i in start..all.len() { args.push(all[i].clone()) }
+        let cmd = if args.len() > 0u64 { args[0] } else { "" }
+        if cmd == "serve" {
+            let init_opt = talk_host.create_host(true, .None)
+            let init = match init_opt {
+                .Some(v) => v,
+                .None => { eprint("talktome: could not load settings or token"); return 1u8 }
+            }
+            let h = init.handle
+            let port_base_opt = talk_host.get_paths(h)
+            let port_base = match port_base_opt {
+                .Some(_) => talk_host.host_port(h),
+                .None => 9932u16
+            }
+            let port = port_base
+            let port_override: Option<u16> = .None
+            let mut_i: u64 = 1u64
+            while mut_i < args.len() {
+                if args[mut_i] == "--port" && mut_i + 1u64 < args.len() {
+                    let p = parse_port(args[mut_i + 1u64])
+                    mut_i += 2u64
+                    match p {
+                        .Some(v) => { port_override = .Some(v) },
+                        .None => { eprint("talktome: bad port"); return 1u8 }
+                    }
+                    continue
+                }
+                mut_i += 1u64
+            }
+            let sh = h.state_shared()
+            std.sync.Shared.with_mutex(sh) { mut st => { st.allow_shutdown = true } }
+            std.sync.Shared.release_mutex(move sh)
+            let use_port = match port_override { .Some(v) => v, .None => port }
+            if !talk_host.start_engine(h) { eprint("talktome: could not start engine worker"); return 1u8 }
+            if !talk_host.start_server(h, use_port) {
+                eprint("talktome: a server is already running on port ${use_port}")
+                return 1u8
+            }
+            loop {
+                std.sys.Clock.sleep(std.time.millis(1000))
+                let sh2 = h.state_shared()
+                let down = std.sync.Shared.with_mutex(sh2) { mut st => st.shutdown }
+                std.sync.Shared.release_mutex(move sh2)
+                if down { break }
+            }
+            return 0u8
+        }
+        eprint("talktome: Blood CLI not complete yet")
+        2u8
+    }
+}
+
+priv fn parse_port(s: str) -> Option<u16> {
+    match talk_host.parse_u64_text(s) {
+        .Some(v) => if v > 0u64 && v <= 65535u64 { .Some(v.to_u16()) } else { .None },
+        .None => .None
+    }
+}

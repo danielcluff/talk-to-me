@@ -140,7 +140,11 @@ pub fn Runtime.patch_settings(mut r: Runtime, text: str) -> Result<Settings, Set
         }
         .None => {}
     }
+    let model_changed = next.model != r.settings.model
     r.settings = move next
+    if model_changed && r.load_state is .Failed {
+        r.load_state = .Unloaded
+    }
     .Ok { value: clone_settings(r.settings) }
 }
 

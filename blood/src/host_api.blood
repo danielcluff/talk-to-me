@@ -1,0 +1,816 @@
+/// API dispatch: the same routes and JSON as `src/server.zig`, transport-independent.
+namespace talk_host
+
+pub struct ApiRequest {
+    method: Method
+    path: str
+    query: str = ""
+    body: str = ""
+}
+
+pub struct ApiResponse {
+    status: u16
+    body: str
+    shutdown: bool = false
+}
+
+pub fn json_error(status: u16, msg: str) -> ApiResponse {
+    ApiResponse { status, body: std.json.encode(ApiErrorBody { error: msg.clone() }) }
+}
+
+pub fn json_of<T: std.Json>(status: u16, value: T) -> ApiResponse {
+    ApiResponse { status, body: std.json.encode(value) }
+}
+
+pub fn query_param(query: str, name: str) -> Option<str> {
+    let parts = std.text.split(query, "&")
+    for i in 0..parts.len() {
+        let pair = parts[i]
+        let eq_opt: Option<u64> = try { .Some(std.text.find(pair, "=")?) } catch { std.NotFound { .. } => .None }
+        match eq_opt {
+            .Some(eq) => {
+                if pair[0..eq] == name {
+                    return .Some(pair[eq + 1u64..pair.len()].clone())
+                }
+            }
+            .None => {}
+        }
+    }
+    .None
+}
+
+pub fn parse_u64_text(s: str) -> Option<u64> {
+    if s.len() == 0u64 { return .None }
+    let v: u64 = 0u64
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 48u8 || b > 57u8 { return .None }
+        if v > (std.u64.MAX - (b - 48u8).to_u64()) / 10u64 { return .None }
+        v = v * 10u64 + (b - 48u8).to_u64()
+    }
+    .Some(v)
+}
+
+pub fn parse_job_id(text: str) -> Option<u64> {
+    if text.starts_with("j_") { return parse_u64_text(text[2u64..text.len()]) }
+    parse_u64_text(text)
+}
+
+fn parse_u32(s: str) -> Option<u32> {
+    match parse_u64_text(s) {
+        .Some(v) => if v <= 0xFFFF_FFFFu64 { .Some(v.to_u32()) } else { .None },
+        .None => .None
+    }
+}
+
+fn eql_ci(a: str, b: str) -> bool {
+    std.text.eq_ignore_ascii_case(a, b)
+}
+
+fn starts_ci(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    eql_ci(s[0..prefix.len()], prefix)
+}
+
+fn ends_ci(s: str, suffix: str) -> bool {
+    if s.len() < suffix.len() { return false }
+    eql_ci(s[s.len() - suffix.len()..s.len()], suffix)
+}
+
+fn path_basename(path: str) -> str {
+    let cut = 0u64
+    for i in 0..path.len() {
+        if path.byte(i) == 47u8 { cut = i + 1u64 }
+    }
+    path[cut..path.len()].clone()
+}
+
+fn path_extension(path: str) -> str {
+    let base = path_basename(path)
+    let dot = 0u64
+    let found = false
+    for i in 0..base.len() {
+        if base.byte(i) == 46u8 { dot = i; found = true }
+    }
+    if !found { return "".clone() }
+    base[dot..base.len()].clone()
+}
+
+pub fn is_env_path(path: str) -> bool {
+    let name = path_basename(path)
+    ends_ci(name, ".env") || starts_ci(name, ".env.")
+}
+
+pub fn format_for_path(path: str) -> Option<talk_core.Format> {
+    if is_env_path(path) { return .Some(.Text) }
+    let ext = path_extension(path)
+    if eql_ci(ext, ".md") || eql_ci(ext, ".markdown") { return .Some(.Markdown) }
+    if eql_ci(ext, ".txt") || eql_ci(ext, ".text") { return .Some(.Text) }
+    .None
+}
+
+pub fn job_view_body(v: talk_core.JobView) -> JobViewBody {
+    JobViewBody {
+        id: v.id,
+        app: v.app.clone(),
+        label: v.label.clone(),
+        preview: v.preview.clone(),
+        chunks: v.chunks,
+        state: talk_core.job_state_name(v.state).clone(),
+        index: match v.index { .Some(x) => .Some(x), .None => .None },
+        finished_ms: match v.finished_ms { .Some(x) => .Some(x), .None => .None },
+        has_text: v.has_text,
+    }
+}
+
+pub fn player_body_from_snapshot(move p: talk_core.PlayerSnapshot) -> PlayerBody {
+    PlayerBody {
+        state: p.state,
+        job: match p.job { .Some(x) => .Some(x), .None => .None },
+        app: p.app,
+        label: p.label,
+        index: p.index,
+        count: p.count,
+        queued: p.queued,
+        model: p.model,
+        model_state: p.model_state,
+        model_error: p.model_error,
+    }
+}
+
+pub fn host_player_body(h: HostHandle) -> PlayerBody {
+    let sh = h.state_shared()
+    let snap = std.sync.Shared.with_mutex(sh) { mut st => talk_core.Runtime.player_snapshot(st.runtime) }
+    std.sync.Shared.release_mutex(move sh)
+    player_body_from_snapshot(move snap)
+}
+
+pub fn host_require_model(h: HostHandle, timeout_ms: u64) -> bool needs { std.sys.Clock, HostBridge } {
+    let sh = h.state_shared()
+    let deadline_ms = now_mono_ms() + timeout_ms.to_i64()
+    loop {
+        let state = std.sync.Shared.with_mutex(sh) { mut st =>
+            let wanted = st.runtime.settings.model.clone()
+            let done = st.runtime.load_state is .Loaded && st.runtime.engine_model == wanted
+            let failed = st.runtime.load_state is .Failed
+            if done { return 2i32 }
+            if failed {
+                // retry once
+                st.runtime.reset_load_failure()
+            }
+            st.runtime.load_requested = true
+            1i32
+        }
+        if state == 2i32 {
+            std.sync.Shared.release_mutex(move sh)
+            return true
+        }
+        h.notify_engine()
+        if now_mono_ms() >= deadline_ms {
+            std.sync.Shared.release_mutex(move sh)
+            return false
+        }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    std.sync.Shared.release_mutex(move sh)
+    false
+}
+
+fn host_speak(h: HostHandle, req: talk_core.SpeakRequest) -> Option<talk_core.SpeakResult> needs { std.sys.Clock, HostBridge } {
+    let (wall, mono) = host_clock_ms()
+    let sh = h.state_shared()
+    let res: Option<talk_core.SpeakResult> = std.sync.Shared.with_mutex(sh) { mut st =>
+        st.runtime.set_clock(wall, mono)
+        let r: Option<talk_core.SpeakResult> = try {
+            .Some(st.runtime.speak(req)?)
+        } catch {
+            talk_core.SpeakError.MissingText => .None
+        }
+        r
+    }
+    std.sync.Shared.release_mutex(move sh)
+    h.notify_engine()
+    wake_ui()
+    res
+}
+
+fn speak_status_body(result: talk_core.SpeakResult) -> ApiResponse needs { HostBridge } {
+    match result {
+        .Queued { id, chunks, position } => {
+            ApiResponse { status: 202u16, body: std.json.encode(SpeakedQueued { job_id: "j_${id}", chunks, position }) }
+        }
+        .Dropped { reason } => ApiResponse { status: 200u16, body: std.json.encode(SpeakDropped { dropped: reason.clone() }) },
+        .Summarizing => ApiResponse { status: 202u16, body: std.json.encode(SpeakSummarizing { summarizing: true }) }
+    }
+}
+
+pub fn event_json(e: talk_core.Event) -> str {
+    let job: Option<str> = if e.job != 0u64 { .Some("j_${e.job}") } else { .None }
+    std.json.encode(EventJsonBody {
+        seq: e.seq,
+        kind: talk_core.event_kind_name(e.kind).clone(),
+        job,
+        index: e.index,
+        count: e.count,
+        state: e.state.clone(),
+    })
+}
+
+pub fn sample_brief_text() -> str {
+    "I refactored the markdown parser so headings, lists and links are read naturally, and code blocks are announced instead of read.\n\nAll 18 unit tests pass, and I added four new ones for the pronunciation dictionary. The build is clean.\n\nOne thing needs you: the History page keeps 50 items. Should I make that a setting, or keep the fixed limit?"
+}
+
+pub fn dispatch(h: HostHandle, req: ApiRequest) -> ApiResponse
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, EngineShim, HostBridge }
+{
+    let method = req.method
+    let path = req.path
+    let query = req.query
+    let body = req.body
+
+    if method is .Get && path == "/v1/health" {
+        let p = host_player_body(h)
+        let proof: Option<str> = match query_param(query, "challenge") {
+            .Some(ch) => if ch.len() > 0u64 && ch.len() <= 128u64 {
+                let token = host_token(h)
+                let mac = talk_core.hmac_sha256_hex(token, "talktome-health:${ch}")
+                .Some(mac)
+            } else { .None },
+            .None => .None
+        }
+        return json_of(200u16, HealthBody {
+            ok: true, version: "0.1.0".clone(), model: p.model, model_state: p.model_state,
+            queued: p.queued, state: p.state, proof,
+        })
+    }
+    if method is .Post && path == "/v1/shutdown" {
+        let allow = host_allow_shutdown(h)
+        if !allow { return json_error(403u16, "this server is hosted by the app") }
+        let sh = h.state_shared()
+        std.sync.Shared.with_mutex(sh) { mut st => st.shutdown = true }
+        std.sync.Shared.release_mutex(move sh)
+        h.notify_engine()
+        return ApiResponse { status: 200u16, body: std.json.encode(OkBody { ok: true }), shutdown: true }
+    }
+    if path.starts_with("/v1/pair") {
+        return pair_admin(h, req)
+    }
+    if path.starts_with("/v1/briefing/") {
+        return briefing_route(h, req, path[13u64..path.len()])
+    }
+    if method is .Post && path == "/v1/speak" {
+        return speak_route(h, body)
+    }
+    if method is .Post && path == "/v1/speak/file" {
+        return speak_file_route(h, body)
+    }
+    if method is .Get && path == "/v1/jobs" {
+        let sh = h.state_shared()
+        let views = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.job_views() }
+        std.sync.Shared.release_mutex(move sh)
+        let out = Vec.new<JobViewBody>()
+        for i in 0..views.len() { out.push(job_view_body(views[i])) }
+        return json_of(200u16, JobListBody { jobs: out })
+    }
+    if method is .Delete && path == "/v1/history" {
+        clear_history_now(h)
+        return json_of(200u16, OkBody { ok: true })
+    }
+    if path.starts_with("/v1/jobs/") {
+        if method is .Get || method is .Post { return job_route(h, req, path[9u64..path.len()]) }
+        if method is .Delete {
+            let id = match parse_job_id(path[9u64..path.len()]) {
+                .Some(v) => v,
+                .None => return json_error(400u16, "bad job id")
+            }
+            let sh = h.state_shared()
+            let removed = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.remove_job(id) }
+            std.sync.Shared.release_mutex(move sh)
+            if !removed { return json_error(404u16, "no such job") }
+            h.notify_engine()
+            wake_ui()
+            return json_of(200u16, OkBody { ok: true })
+        }
+    }
+    if method is .Get && path == "/v1/player" {
+        return json_of(200u16, host_player_body(h))
+    }
+    if method is .Post && path.starts_with("/v1/player/") {
+        let cmd = path[11u64..path.len()]
+        let c: Option<talk_core.Command> = if cmd == "pause" { .Some(.Pause) }
+            else if cmd == "resume" { .Some(.Resume) }
+            else if cmd == "toggle" { .Some(.Toggle) }
+            else if cmd == "stop" { .Some(.Stop) }
+            else if cmd == "next" { .Some(.Next) }
+            else if cmd == "previous" { .Some(.Previous) }
+            else if cmd == "skip" { .Some(.Skip) }
+            else { .None }
+        let command = match c {
+            .Some(v) => v,
+            .None => return json_error(404u16, "unknown player command")
+        }
+        let sh = h.state_shared()
+        std.sync.Shared.with_mutex(sh) { mut st => st.runtime.command(command) }
+        std.sync.Shared.release_mutex(move sh)
+        h.notify_engine()
+        wake_ui()
+        ensure_playing(h)
+        return json_of(200u16, host_player_body(h))
+    }
+    if method is .Get && path == "/v1/models" {
+        return json_of(200u16, ModelListBody { models: model_views(h) })
+    }
+    if path.starts_with("/v1/models/") {
+        return model_route(h, req, path[11u64..path.len()])
+    }
+    if method is .Get && path == "/v1/voices" {
+        if !host_require_model(h, 60000u64) {
+            let p = host_player_body(h)
+            let msg = if p.model_error.len() > 0u64 { p.model_error } else { "model not loaded".clone() }
+            return json_error(503u16, msg)
+        }
+        let sh = h.state_shared()
+        let res = std.sync.Shared.with_mutex(sh) { mut st =>
+            let model = st.runtime.settings.model.clone()
+            let views = st.runtime.voice_views()
+            let list = Vec.new<VoiceInfoBody>()
+            for i in 0..views.len() {
+                let v = views[i]
+                list.push(VoiceInfoBody { name: v.name.clone(), accent: v.accent.clone(), gender: v.gender.clone(), default: v.default })
+            }
+            (model, list)
+        }
+        std.sync.Shared.release_mutex(move sh)
+        return json_of(200u16, VoiceListBody { model: res.0, voices: res.1 })
+    }
+    if method is .Get && path == "/v1/settings" {
+        let sh = h.state_shared()
+        let json = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.settings_json() }
+        std.sync.Shared.release_mutex(move sh)
+        return ApiResponse { status: 200u16, body: json }
+    }
+    if method is .Patch && path == "/v1/settings" {
+        return patch_settings_route(h, body)
+    }
+    json_error(404u16, "not found")
+}
+
+
+pub fn host_allow_shutdown(h: HostHandle) -> bool {
+    let sh = h.state_shared()
+    let v = std.sync.Shared.with_mutex(sh) { mut st => st.allow_shutdown }
+    std.sync.Shared.release_mutex(move sh)
+    v
+}
+
+fn pair_admin(h: HostHandle, req: ApiRequest) -> ApiResponse
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, HostBridge }
+{
+    let method = req.method
+    let path = req.path
+    if method is .Get && path == "/v1/pair" {
+        return json_of(200u16, pair_list(h))
+    }
+    if method is .Post && path == "/v1/pair/forget" {
+        let parsed: Option<ForgetBody> = try { .Some(std.json.decode<ForgetBody>(req.body)?) } catch { std.json.Bad { .. } => .None }
+        let f = match parsed {
+            .Some(v) => v,
+            .None => return json_error(400u16, "origin required")
+        }
+        let _ = pair_forget(h, f.origin)
+        return json_of(200u16, OkBody { ok: true })
+    }
+    if method is .Post && path.starts_with("/v1/pair/") {
+        let rest = path[9u64..path.len()]
+        let slash_opt: Option<u64> = try { .Some(std.text.find(rest, "/")?) } catch { std.NotFound { .. } => .None }
+        let slash = match slash_opt {
+            .Some(v) => v,
+            .None => return json_error(404u16, "not found")
+        }
+        let id = match parse_u32(rest[0..slash]) {
+            .Some(v) => v,
+            .None => return json_error(400u16, "bad pairing id")
+        }
+        let action = rest[slash + 1u64..rest.len()]
+        let approve = action == "approve"
+        if !approve && action != "deny" { return json_error(404u16, "not found") }
+        let token = match issue_extension_token() {
+            .Some(t) => t,
+            .None => return json_error(500u16, "Internal")
+        }
+        let now = now_mono_ms()
+        let _ = now
+        let wall_ns = std.time.wall_ns()
+        let wall_ms = wall_ns / 1_000_000i64
+        let decided = pair_decide(h, id, approve, token, wall_ms)
+        let (was_approved, origin) = match decided {
+            .Some(v) => v,
+            .None => return json_error(404u16, "no pending pairing with that id")
+        }
+        wake_ui()
+        return json_of(200u16, PairDecisionBody { ok: true, origin, approved: was_approved })
+    }
+    json_error(404u16, "not found")
+}
+
+fn answer_result_name(r: talk_core.AnswerResult) -> str {
+    match r {
+        .Reading => "reading",
+        .Skipped => "skipped",
+        .NoQuestion => "no_question",
+    }
+}
+
+fn briefing_route(h: HostHandle, req: ApiRequest, action: str) -> ApiResponse
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, EngineShim, HostBridge }
+{
+    if req.method is .Get && action == "status" {
+        let sh = h.state_shared()
+        let awaiting = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.awaiting_answer() }
+        std.sync.Shared.release_mutex(move sh)
+        return json_of(200u16, AwaitingBody { awaiting_answer: awaiting })
+    }
+    if !(req.method is .Post) { return json_error(404u16, "not found") }
+    if action == "answer" {
+        let parsed: Option<AnswerBody> = try { .Some(std.json.decode<AnswerBody>(req.body)?) } catch { std.json.Bad { .. } => .None }
+        let b = match parsed { .Some(v) => v, .None => AnswerBody { answer: "" } }
+        let yes = std.text.eq_ignore_ascii_case(b.answer, "yes")
+        if !yes && !std.text.eq_ignore_ascii_case(b.answer, "no") {
+            return json_error(400u16, "answer must be yes or no")
+        }
+        let (wall, mono) = host_clock_ms()
+        let sh = h.state_shared()
+        let res = std.sync.Shared.with_mutex(sh) { mut st =>
+            st.runtime.set_clock(wall, mono)
+            st.runtime.answer(yes)
+        }
+        std.sync.Shared.release_mutex(move sh)
+        h.notify_engine()
+        wake_ui()
+        let status: u16 = if res is .NoQuestion { 409u16 } else { 200u16 }
+        return json_of(status, AnswerResultBody { result: answer_result_name(res).clone() })
+    }
+    if action == "answer-audio" {
+        let body_bytes: [u8] = req.body
+        return answer_audio_route(h, req.query, body_bytes)
+    }
+    if action == "last" {
+        let (wall, mono) = host_clock_ms()
+        let sh = h.state_shared()
+        let found = std.sync.Shared.with_mutex(sh) { mut st =>
+            st.runtime.set_clock(wall, mono)
+            st.runtime.read_last_report()
+        }
+        std.sync.Shared.release_mutex(move sh)
+        h.notify_engine()
+        wake_ui()
+        if !found { return json_error(404u16, "no report yet") }
+        return json_of(200u16, OkBody { ok: true })
+    }
+    if action == "test" {
+        let parsed: Option<TestBriefBody> = try { .Some(std.json.decode<TestBriefBody>(req.body)?) } catch { std.json.Bad { .. } => .None }
+        let text = match parsed {
+            .Some(v) => match v.text { .Some(t) => t.clone(), .None => sample_brief_text() },
+            .None => sample_brief_text()
+        }
+        let res = host_speak(h, talk_core.SpeakRequest {
+            kind: .Reply,
+            force_brief: true,
+            text: .Some(text),
+            source: talk_core.Source { app: "codex", label: "a sample report", session: "" },
+            policy: .Interrupt,
+        })
+        let r = match res {
+            .Some(v) => v,
+            .None => return json_error(500u16, "MissingText")
+        }
+        return speak_status_body(r)
+    }
+    json_error(404u16, "not found")
+}
+
+fn speak_route(h: HostHandle, body: str) -> ApiResponse
+    needs { std.sys.Clock, HostBridge }
+{
+    let bytes: [u8] = body
+    if bytes.len > (4u64 << 20u64) { return json_error(413u16, "body too large") }
+    let parsed_opt: Option<SpeakBody> = try { .Some(std.json.decode<SpeakBody>(body)?) } catch { std.json.Bad { .. } => .None }
+    let parsed = match parsed_opt {
+        .Some(v) => v,
+        .None => return json_error(400u16, "invalid JSON body")
+    }
+    if (parsed.text is .None) && (parsed.chunks is .None) {
+        return json_error(400u16, "text or chunks required")
+    }
+    match parsed.speed {
+        .Some(sp) => if !(sp >= 0.25 && sp <= 4.0) { return json_error(400u16, "speed must be 0.25-4") },
+        .None => {}
+    }
+    let kind: talk_core.Kind = match parsed.kind {
+        .Briefing => talk_core.Kind.Read,
+        .Report => talk_core.Kind.Read,
+        .Read => talk_core.Kind.Read,
+        .Reply => talk_core.Kind.Reply,
+        .Message => talk_core.Kind.Message,
+        .Article => talk_core.Kind.Article,
+    }
+    let req = talk_core.SpeakRequest {
+        kind,
+        text: parsed.text,
+        chunks: parsed.chunks,
+        format: parsed.format,
+        source: parsed.source,
+        voice: parsed.voice,
+        speed: parsed.speed,
+        policy: parsed.policy,
+    }
+    let res = host_speak(h, req)
+    let r = match res {
+        .Some(v) => v,
+        .None => return json_error(500u16, "MissingText")
+    }
+    speak_status_body(r)
+}
+
+fn speak_file_route(h: HostHandle, body: str) -> ApiResponse
+    needs { std.sys.Fs, std.sys.Clock, HostBridge }
+{
+    let bytes: [u8] = body
+    if bytes.len > (64u64 << 10u64) { return json_error(413u16, "body too large") }
+    let parsed_opt: Option<FileBody> = try { .Some(std.json.decode<FileBody>(body)?) } catch { std.json.Bad { .. } => .None }
+    let parsed = match parsed_opt {
+        .Some(v) => v,
+        .None => return json_error(400u16, "invalid JSON body")
+    }
+    if parsed.path.len == 0u64 || parsed.path.byte(0u64) != 47u8 {
+        return json_error(400u16, "path must be absolute")
+    }
+    let fmt = match format_for_path(parsed.path) {
+        .Some(v) => v,
+        .None => return json_error(400u16, "choose a Markdown, text or .env file")
+    }
+    // Resolve symlinks so a link named notes.txt cannot put .env into History.
+    let resolved_res: Result<str, std.sys.IoError> = try { .Ok(std.sys.Fs.resolve(parsed.path)?) } catch { e => .Err(e) }
+    let resolved = match move resolved_res {
+        .Ok(p) => p,
+        .Err(e) => {
+            if e.kind is .NotFound { return json_error(404u16, "file not found") }
+            return json_error(400u16, e.kind.message())
+        }
+    }
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(resolved)?) } catch { std.sys.IoError { kind, .. } => {
+        if kind is .NotFound { return json_error(404u16, "file not found") }
+        return json_error(400u16, kind.message())
+    }}
+    let st = match st_opt { .Some(v) => v, .None => return json_error(404u16, "file not found") }
+    if !(st.kind is std.sys.FileKind.File) { return json_error(400u16, "choose a regular file") }
+    if st.len > (2u64 << 20u64) { return json_error(413u16, "file larger than 2 MB") }
+    if format_for_path(resolved) is .None { return json_error(400u16, "unsupported file target") }
+    let sensitive = is_env_path(parsed.path) || is_env_path(resolved)
+    let raw_res: Result<Vec<u8>, std.sys.IoError> = try { .Ok(std.sys.Fs.read(resolved)?) } catch { e => .Err(e) }
+    let raw = match move raw_res {
+        .Ok(v) => v,
+        .Err(e) => {
+            if e.kind is .NotFound { return json_error(404u16, "file not found") }
+            return json_error(400u16, e.kind.message())
+        }
+    }
+    let raw_slice: [u8] = raw.view_of()
+    let has_nul = std.bytes.find_byte(raw_slice, 0u64, raw_slice.len, 0u8) < raw_slice.len
+    if has_nul { return json_error(400u16, "choose a UTF-8 text file") }
+    let text_opt: Option<str> = try { .Some(std.text.from_utf8_slice(raw_slice)?) } catch { std.Malformed { .. } => .None }
+    let text = match text_opt {
+        .Some(v) => v,
+        .None => return json_error(400u16, "choose a UTF-8 text file")
+    }
+    let source = parsed.source
+    if source.label.len == 0u64 { source.label = path_basename(parsed.path) }
+    let final_fmt: talk_core.Format = if sensitive { .Text } else { fmt }
+    let res = host_speak(h, talk_core.SpeakRequest {
+        text: .Some(text),
+        format: final_fmt,
+        sensitive,
+        source,
+        voice: parsed.voice,
+        speed: parsed.speed,
+        policy: parsed.policy,
+    })
+    let r = match res {
+        .Some(v) => v,
+        .None => return json_error(500u16, "MissingText")
+    }
+    speak_status_body(r)
+}
+
+
+fn job_route(h: HostHandle, req: ApiRequest, rest: str) -> ApiResponse
+    needs { std.sys.Clock, HostBridge }
+{
+    let slash_opt: Option<u64> = try { .Some(std.text.find(rest, "/")?) } catch { std.NotFound { .. } => .None }
+    let id_text = match slash_opt {
+        .Some(i) => rest[0..i],
+        .None => rest
+    }
+    let action = match slash_opt {
+        .Some(i) => rest[i + 1u64..rest.len()],
+        .None => ""
+    }
+    let id = match parse_job_id(id_text) {
+        .Some(v) => v,
+        .None => return json_error(400u16, "bad job id")
+    }
+    let sh = h.state_shared()
+    let detail_opt = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.job_detail(id) }
+    std.sync.Shared.release_mutex(move sh)
+    let d = match detail_opt {
+        .Some(v) => v,
+        .None => return json_error(404u16, "no such job")
+    }
+    if req.method is .Get && action.len == 0u64 {
+        return json_of(200u16, JobDetailBody { job: job_view_body(d.view), text: d.text })
+    }
+    if req.method is .Post && action == "replay" {
+        if d.text.len == 0u64 { return json_error(410u16, "the text of this item is no longer kept") }
+        let app = d.view.app.clone()
+        let label_part = d.view.label.clone()
+        let voice = host_source_voice(h, app)
+        let who = talk_core.source_name(app)
+        let label = if label_part.len > 0u64 { "${who} · ${label_part}" } else { who }
+        let res = host_speak(h, talk_core.SpeakRequest {
+            text: .Some(d.text.clone()),
+            format: .Text,
+            source: talk_core.Source { app: "history", label, session: "" },
+            voice,
+            policy: .Interrupt,
+        })
+        let r = match res {
+            .Some(v) => v,
+            .None => return json_error(500u16, "MissingText")
+        }
+        return speak_status_body(r)
+    }
+    json_error(404u16, "not found")
+}
+
+fn host_source_voice(h: HostHandle, app: str) -> Option<str> {
+    let sh = h.state_shared()
+    let res = std.sync.Shared.with_mutex(sh) { mut st =>
+        let got: Option<talk_core.SourceSettings> = try { .Some(st.runtime.settings.sources.get(app)?) } catch { std.NotFound { .. } => .None }
+        match got {
+            .Some(ss) => if ss.voice.len > 0u64 { .Some(ss.voice.clone()) } else { .None },
+            .None => .None
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    res
+}
+
+fn patch_settings_route(h: HostHandle, body: str) -> ApiResponse needs { std.sys.Fs, HostBridge } {
+    let bytes: [u8] = body
+    if bytes.len > (64u64 << 10u64) { return json_error(413u16, "body too large") }
+    let sh = h.state_shared()
+    let res: Result<talk_core.Settings, talk_core.SettingsPatchError> = std.sync.Shared.with_mutex(sh) { mut st =>
+        st.runtime.patch_settings(body)
+    }
+    std.sync.Shared.release_mutex(move sh)
+    match move res {
+        .Ok(updated) => {
+            let saved = match get_paths(h) {
+                .Some(p) => save_settings(p, updated),
+                .None => false
+            }
+            if !saved { return json_error(500u16, "IoError") }
+            h.notify_engine()
+            wake_ui()
+            let json = talk_core.settings_to_json(updated)
+            ApiResponse { status: 200u16, body: json }
+        }
+        .Err(e) => json_error(400u16, talk_core.settings_patch_error_message(e))
+    }
+}
+
+fn model_route(h: HostHandle, req: ApiRequest, rest: str) -> ApiResponse
+    needs { std.sys.Fs, std.sys.Clock, HostBridge, std.sys.Random }
+{
+    let slash_opt: Option<u64> = try { .Some(std.text.find(rest, "/")?) } catch { std.NotFound { .. } => .None }
+    let id = match slash_opt { .Some(i) => rest[0..i], .None => rest }
+    let action = match slash_opt { .Some(i) => rest[i + 1u64..rest.len()], .None => "" }
+    let snap = snapshot_models(h)
+    let m = match find_model(snap.models, id) {
+        .Some(v) => v,
+        .None => return json_error(404u16, "unknown model")
+    }
+    if req.method is .Post && action == "download" {
+        let started = start_download(h, m.id)
+        if started is .InProgress { return json_error(409u16, "DownloadInProgress") }
+        if started is .UnknownModel { return json_error(404u16, "unknown model") }
+        return json_of(202u16, OkModelBody { ok: true, model: m.id, used_for: .None })
+    }
+    if req.method is .Post && action == "cancel" {
+        let sh = h.state_shared()
+        std.sync.Shared.with_mutex(sh) { mut st => st.download_cancel = true }
+        std.sync.Shared.release_mutex(move sh)
+        return json_of(200u16, OkBody { ok: true })
+    }
+    if req.method is .Post && action == "clean" {
+        let lp = talk_core.local_paths(snap.models_root, m)
+        let _ = clean_partials(lp.dir)
+        return json_of(200u16, OkBody { ok: true })
+    }
+    if req.method is .Post && action == "activate" {
+        let cur_opt = host_settings_clone(h)
+        let settings = match cur_opt { .Some(v) => v, .None => return json_error(500u16, "Internal") }
+        match m.kind {
+            .Summary => {
+                settings.briefing.backend = .Local
+                settings.briefing.model = m.id.clone()
+                if !apply_settings(h, settings) { return json_error(500u16, "IoError") }
+                return json_of(200u16, OkModelBody { ok: true, model: m.id, used_for: .Some("briefing".clone()) })
+            }
+            .Listening => {
+                settings.briefing.recognizer = m.id.clone()
+                if !apply_settings(h, settings) { return json_error(500u16, "IoError") }
+                return json_of(200u16, OkModelBody { ok: true, model: m.id, used_for: .Some("listening".clone()) })
+            }
+            .Voice => {}
+        }
+        if settings.model != m.id { settings.voice = "" }
+        settings.model = m.id.clone()
+        if !apply_settings(h, settings) { return json_error(500u16, "IoError") }
+        return json_of(200u16, OkModelBody { ok: true, model: m.id, used_for: .None })
+    }
+    if req.method is .Delete && action.len == 0u64 {
+        let cur_opt = host_settings_clone(h)
+        let settings = match cur_opt { .Some(v) => v, .None => return json_error(500u16, "Internal") }
+        let changed = false
+        match m.kind {
+            .Voice => if settings.model == m.id {
+                let views = model_views(h)
+                for i in 0..views.len() {
+                    let v = views[i]
+                    if v.kind == "voice" && v.installed && v.id != m.id {
+                        settings.model = v.id.clone()
+                        settings.voice = ""
+                        changed = true
+                        break
+                    }
+                }
+            },
+            .Summary => if settings.briefing.backend is .Local && settings.briefing.model == m.id {
+                settings.briefing.enabled = false
+                settings.briefing.model = ""
+                changed = true
+            },
+            .Listening => if settings.briefing.recognizer == m.id {
+                settings.briefing.recognizer = "apple"
+                changed = true
+            },
+        }
+        if changed { let _ = apply_settings(h, settings) }
+        let lp = talk_core.local_paths(snap.models_root, m)
+        if !remove_model_dir(lp.dir) { return json_error(500u16, "IoError") }
+        let sh = h.state_shared()
+        std.sync.Shared.with_mutex(sh) { mut st => st.runtime.reset_load_failure() }
+        std.sync.Shared.release_mutex(move sh)
+        h.notify_engine()
+        wake_ui()
+        return json_of(200u16, OkBody { ok: true })
+    }
+    json_error(404u16, "not found")
+}
+
+fn host_settings_clone(h: HostHandle) -> Option<talk_core.Settings> {
+    let sh = h.state_shared()
+    let s = std.sync.Shared.with_mutex(sh) { mut st => talk_core.clone_settings(st.runtime.settings) }
+    std.sync.Shared.release_mutex(move sh)
+    .Some(s)
+}
+
+pub fn answer_audio_route(h: HostHandle, query: str, bytes: [u8]) -> ApiResponse
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, EngineShim, HostBridge }
+{
+    let rate_text = query_param(query, "rate") ?? "16000"
+    let rate = match parse_u32(rate_text) {
+        .Some(v) => v,
+        .None => return json_error(400u16, "rate must be a number")
+    }
+    if rate < 8000u32 || rate > 192000u32 {
+        return json_error(400u16, "rate must be 8000-192000")
+    }
+    if bytes.len < 4u64 || bytes.len % 4u64 != 0u64 {
+        return json_error(400u16, "body must be float32 samples")
+    }
+    let pcm = Vec.with_capacity<f32>(bytes.len / 4u64)
+    let i: u64 = 0u64
+    while i * 4u64 < bytes.len {
+        let off = i * 4u64
+        let bits = bytes[off].to_u32() | (bytes[off + 1u64].to_u32() << 8u8) |
+            (bytes[off + 2u64].to_u32() << 16u8) | (bytes[off + 3u64].to_u32() << 24u8)
+        pcm.push(std.f32.from_bits(bits))
+        i += 1u64
+    }
+    match answer_from_audio(h, pcm, rate) {
+        .Ok(body) => json_of(200u16, body),
+        .Err(err_name) => json_error(422u16, err_name),
+    }
+}

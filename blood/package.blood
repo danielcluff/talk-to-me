@@ -8,6 +8,7 @@ Package {
     name: "talk_to_me_blood"
     entry: "talktome.main"
     deps: [
+        Dep { name: "talk_core", source: .Path { path: "core" } }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
@@ -19,7 +20,7 @@ Package {
             include_dirs: ["bridge", "vendor"]
         }
         macos: Link {
-            c_sources: ["bridge/bridge.c", "bridge/platform_mac.m"]
+            c_sources: ["bridge/bridge.c", "bridge/platform_mac.m", "bridge/engine_shim.c"]
             include_dirs: ["bridge", "vendor"]
             c_flags: ["-std=c23", "-fobjc-arc"]
             lib_dirs: ["vendor"]

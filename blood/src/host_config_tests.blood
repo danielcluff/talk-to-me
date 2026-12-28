@@ -1,0 +1,61 @@
+namespace talk_host
+
+test "settings, token and json file host persistence" {
+    provide { std.sys.Host, std.sys.Threads.Live, HostBridge, EngineShim } {
+        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = "${base}/talktm-hostcfg-${std.sys.Process.pid()}"
+        let _ = remove_tree_quiet(tmp)
+        let paths_opt: Option<talk_core.Paths> = try { .Some(talk_core.paths_from(.Some(tmp.clone()), .None)?) } catch { std.Malformed { .. } => .None }
+        let paths = match paths_opt {
+            .Some(p) => p,
+            .None => { assert false; return }
+        }
+        let s0 = load_settings(paths)
+        assert s0.port == 9932u16 && s0.model == "kokoro"
+        let s = talk_core.Settings {}
+        s.port = 9951u16
+        s.voice = "af_heart".clone()
+        s.dictionary.push(talk_core.Entry { from: "SQL".clone(), to: "sequel".clone(), case_sensitive: false })
+        assert save_settings(paths, s)
+        let got = load_settings(paths)
+        assert got.port == 9951u16 && got.voice == "af_heart" && got.dictionary.len() == 1u64
+        let tok1 = load_or_create_token(paths)
+        assert tok1 is .Some
+        let token = match tok1 { .Some(v) => v, .None => "" }
+        assert token.len == 64u64
+        assert read_token(paths) == .Some(token.clone())
+        let tok2 = load_or_create_token(paths)
+        match tok2 { .Some(v) => assert v == token, .None => assert false }
+        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(paths.token)?) } catch { std.sys.IoError { .. } => .None }
+        let st = match st_opt {
+            .Some(v) => v,
+            .None => { assert false; return }
+        }
+        assert (st.mode & 0o777u16) == 0o600u16
+        let json_path = "${paths.root}/x.json"
+        assert write_json_file(json_path, "{\"ok\":true}")
+        let written = read_text_file(json_path) ?? ""
+        assert written == "{\"ok\":true}"
+        let _ = remove_tree_quiet(tmp)
+    }
+}
+
+test "host handle shares runtime state across locks" {
+    provide { std.sys.Host, std.sys.Threads.Live, HostBridge, EngineShim } {
+        let paths_opt: Option<talk_core.Paths> = try { .Some(talk_core.paths_from(.Some("/tmp/talktm-host-share"), .None)?) } catch { std.Malformed { .. } => .None }
+        let paths = match paths_opt { .Some(p) => p, .None => { assert false; return } }
+        let rt_opt: Option<talk_core.Runtime> = try { .Some(talk_core.Runtime.new(move talk_core.clone_paths(paths), move talk_core.Settings {})?) } catch { std.json.Bad { .. } => .None }
+        let rt = match rt_opt { .Some(v) => v, .None => { assert false; return } }
+        let h_opt = HostHandle.new(HostState { paths, runtime: rt, token: "tok".clone(), allow_shutdown: false })
+        let h = match h_opt { .Some(v) => v, .None => { assert false; return } }
+        let sh = h.state_shared()
+        let ok = std.sync.Shared.with_mutex(sh) { mut st =>
+            st.runtime.set_clock(123i64, 456i64)
+            st.runtime.now_ms() == 123i64
+        }
+        assert ok
+        let seen = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.now_ms() }
+        std.sync.Shared.release_mutex(move sh)
+        assert seen == 123i64
+    }
+}

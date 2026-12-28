@@ -1,0 +1,141 @@
+/// Host construction and settings/history persistence helpers.
+namespace talk_host
+
+pub struct HostInit {
+    handle: HostHandle
+    paths: talk_core.Paths
+    token: str
+}
+
+pub fn now_wall_ms() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000i64
+}
+
+pub fn now_mono_ms() -> i64 needs { std.sys.Clock } {
+    (std.sys.Clock.now() / 1_000_000u64).to_i64()
+}
+
+/// Create the host runtime from an explicit home (app launch) or environment (CLI/serve).
+pub fn create_host(from_env: bool, home_arg: Option<str>) -> Option<HostInit>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock }
+{
+    let paths_opt: Option<talk_core.Paths> = if from_env {
+        paths_from_env()
+    } else {
+        match home_arg {
+            .Some(h) => {
+                let hp = h.clone()
+                let got: Option<talk_core.Paths> = try { .Some(talk_core.paths_from(.None, .Some(hp))?) } catch { std.Malformed { .. } => .None }
+                got
+            },
+            .None => .None
+        }
+    }
+    let paths = match paths_opt {
+        .Some(p) => p,
+        .None => return .None
+    }
+    let settings = load_settings(paths)
+    let token = match load_or_create_token(paths) {
+        .Some(t) => t,
+        .None => return .None
+    }
+    let rt_opt: Option<talk_core.Runtime> = try {
+        .Some(talk_core.Runtime.new(talk_core.clone_paths(paths), move settings)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    let rt = match rt_opt {
+        .Some(v) => v,
+        .None => return .None
+    }
+    load_history(paths, mut rt)
+    let wall = now_wall_ms()
+    let mono = now_mono_ms()
+    rt.set_clock(wall, mono)
+    rt.last_active_ms = wall
+    let h_opt = HostHandle.new(HostState { paths: talk_core.clone_paths(paths), runtime: rt, token: token.clone(), allow_shutdown: false })
+    let handle = match h_opt {
+        .Some(v) => v,
+        .None => return .None
+    }
+    .Some(HostInit { handle, paths, token })
+}
+
+/// Persist and install validated settings. Returns false if the model is unknown or save fails.
+pub fn apply_settings(h: HostHandle, s: talk_core.Settings) -> bool needs { std.sys.Fs, HostBridge } {
+    let paths_opt = get_paths(h)
+    let paths = match paths_opt {
+        .Some(p) => p,
+        .None => return false
+    }
+    let sh = h.state_shared()
+    let accepted = std.sync.Shared.with_mutex(sh) { mut st =>
+        let cloned = talk_core.clone_settings(s)
+        let r: bool = try {
+            st.runtime.set_settings(move cloned)?
+            true
+        } catch {
+            talk_core.UnknownModel { .. } => false
+        }
+        r
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if !accepted { return false }
+    let saved = save_settings(paths, s)
+    h.notify_engine()
+    wake_ui()
+    saved
+}
+
+pub fn get_paths(h: HostHandle) -> Option<talk_core.Paths> {
+    let sh = h.state_shared()
+    let p = std.sync.Shared.with_mutex(sh) { mut st => talk_core.clone_paths(st.paths) }
+    std.sync.Shared.release_mutex(move sh)
+    .Some(p)
+}
+
+pub fn save_history_now(h: HostHandle) needs { std.sys.Fs } {
+    let paths_opt = get_paths(h)
+    let paths = match paths_opt { .Some(p) => p, .None => return }
+    let sh = h.state_shared()
+    let write_opt = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.take_history_write() }
+    std.sync.Shared.release_mutex(move sh)
+    match write_opt {
+        .Some(w) => {
+            let path = "${paths.root}/history.json"
+            let made = try { std.sys.Fs.make_dir_all(paths.root)?; true } catch { std.sys.IoError { .. } => false }
+            if made { let _ = write_json_file(path, w.json) }
+        }
+        .None => {}
+    }
+}
+
+pub fn clear_history_now(h: HostHandle) needs { std.sys.Fs } {
+    let paths_opt = get_paths(h)
+    let paths = match paths_opt { .Some(p) => p, .None => return }
+    let sh = h.state_shared()
+    let w = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.clear_history() }
+    std.sync.Shared.release_mutex(move sh)
+    let path = "${paths.root}/history.json"
+    let made = try { std.sys.Fs.make_dir_all(paths.root)?; true } catch { std.sys.IoError { .. } => false }
+    if made { let _ = write_json_file(path, w.json) }
+}
+
+pub fn host_clock_ms() -> (i64, i64) needs { std.sys.Clock } {
+    (now_wall_ms(), now_mono_ms())
+}
+
+pub fn host_token(h: HostHandle) -> str {
+    let sh = h.state_shared()
+    let t = std.sync.Shared.with_mutex(sh) { mut st => st.token.clone() }
+    std.sync.Shared.release_mutex(move sh)
+    t
+}
+
+pub fn host_port(h: HostHandle) -> u16 {
+    let sh = h.state_shared()
+    let p = std.sync.Shared.with_mutex(sh) { mut st => st.runtime.settings.port }
+    std.sync.Shared.release_mutex(move sh)
+    p
+}

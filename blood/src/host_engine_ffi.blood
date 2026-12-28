@@ -1,0 +1,31 @@
+/// Thin FFI bindings over `bridge/engine_shim.c` (engine, audio, LLM, ASR).
+namespace talk_host
+
+pub shareable extern service EngineShim {
+    fn btm_engine_load(model: [u8], mmproj: [u8], use_gpu: i32, mut err: [u8]) -> u64 = "btm_engine_load"
+    fn btm_engine_free(handle: u64) = "btm_engine_free"
+    fn btm_engine_sample_rate(handle: u64) -> i32 = "btm_engine_sample_rate"
+    fn btm_engine_channels(handle: u64) -> i32 = "btm_engine_channels"
+    fn btm_engine_voice_count(handle: u64) -> i32 = "btm_engine_voice_count"
+    fn btm_engine_voice_name(handle: u64, idx: i32, mut out: [u8]) -> u64 = "btm_engine_voice_name"
+    fn btm_engine_synth(handle: u64, text: [u8], voice: [u8], speed: f32, mut err: [u8]) -> u64 = "btm_engine_synth"
+    fn btm_pcm_len(handle: u64) -> u64 = "btm_pcm_len"
+    fn btm_pcm_copy(handle: u64, mut out: [f32]) -> u64 = "btm_pcm_copy"
+    fn btm_pcm_free(handle: u64) = "btm_pcm_free"
+
+    fn btm_llm_load(model: [u8], use_gpu: i32, mut err: [u8]) -> u64 = "btm_llm_load"
+    fn btm_llm_free(handle: u64) = "btm_llm_free"
+    fn btm_llm_generate(handle: u64, prompt: [u8], max_tokens: i32, mut out: [u8], mut err: [u8]) -> i32 = "btm_llm_generate"
+
+    fn btm_asr_load(model: [u8], mmproj: [u8], use_gpu: i32, mut err: [u8]) -> u64 = "btm_asr_load"
+    fn btm_asr_free(handle: u64) = "btm_asr_free"
+    fn btm_asr_sample_rate(handle: u64) -> i32 = "btm_asr_sample_rate"
+    fn btm_asr_transcribe(handle: u64, pcm: [f32], hint: [u8], mut out: [u8], mut err: [u8]) -> i32 = "btm_asr_transcribe"
+
+    fn btm_audio_create(rate: f64, channels: i32, host: u64) -> u64 = "btm_audio_create"
+    fn btm_audio_start(handle: u64) -> i32 = "btm_audio_start"
+    fn btm_audio_pause(handle: u64) -> i32 = "btm_audio_pause"
+    fn btm_audio_is_running(handle: u64) -> i32 = "btm_audio_is_running"
+    fn btm_audio_free(handle: u64) = "btm_audio_free"
+    fn btm_prepare_exit() = "btm_prepare_exit"
+}

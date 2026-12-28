@@ -1,0 +1,9 @@
+/// Local recognizer loading and answer transcription (briefing yes/no by voice).
+namespace talk_host
+
+pub fn answer_from_audio(h: HostHandle, pcm: Vec<f32>, rate: u32) -> Result<HeardAnswerBody, str> {
+    let _ = h
+    let _ = pcm
+    let _ = rate
+    Result<HeardAnswerBody, str>.Err { error: "NoLocalRecognizer" }
+}

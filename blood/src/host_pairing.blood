@@ -1,0 +1,403 @@
+/// Browser extension pairing and per-extension tokens (extensions.json format shared with Zig).
+namespace talk_host
+
+pub enum PairError { NeedsOrigin, NotExtension, Waiting, Cooling }
+
+pub fn pair_error_message(e: PairError) -> str {
+    match e {
+        .NeedsOrigin => "pairing needs an extension Origin",
+        .NotExtension => "only browser extensions can pair",
+        .Waiting => "another pairing request is waiting for an answer",
+        .Cooling => "denied recently; try again in a minute",
+    }
+}
+
+pub fn is_extension_origin(origin: str) -> bool {
+    origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://") || origin.starts_with("safari-web-extension://")
+}
+
+fn clone_pair(p: PairEntry) -> PairEntry {
+    PairEntry {
+        id: p.id,
+        origin: p.origin.clone(),
+        secret: p.secret.clone(),
+        code: p.code.clone(),
+        created_ms: p.created_ms,
+        token: p.token.clone(),
+        status: p.status,
+    }
+}
+
+fn origin_hash(origin: str) -> u64 {
+    let b: [u8] = origin
+    std.hash.wyhash(b, 0u64)
+}
+
+fn extensions_path(paths: talk_core.Paths) -> str {
+    talk_core.path_join(paths.root, "extensions.json")
+}
+
+/// Caller holds state mutex. Load extensions.json once into memory.
+fn load_extensions_locked(mut st: HostState) needs { std.sys.Fs } {
+    if st.extensions_loaded { return }
+    st.extensions_loaded = true
+    let path = extensions_path(st.paths)
+    let raw = read_text_file(path) ?? return
+    let decoded: Option<Vec<ExtensionEntry>> = try { .Some(std.json.decode<Vec<ExtensionEntry>>(raw)?) } catch { std.json.Bad { .. } => .None }
+    let list = match decoded { .Some(v) => v, .None => return }
+    st.extensions = list
+}
+
+/// Save extensions.json atomically with mode 0600. Caller holds state mutex.
+fn save_extensions_locked(st: HostState) needs { std.sys.Fs } {
+    let path = extensions_path(st.paths)
+    let made = try { std.sys.Fs.make_dir_all(st.paths.root)?; true } catch { std.sys.IoError { .. } => false }
+    if !made { return }
+    let json = std.json.encode_pretty(st.extensions)
+    let _ = write_private_text(path, json)
+}
+
+pub fn extension_for_token(h: HostHandle, auth: str) -> Option<str> needs { std.sys.Fs } {
+    if !auth.starts_with("Bearer ") { return .None }
+    let tok = auth[7u64..auth.len()]
+    let hash = talk_core.sha256_hex(tok)
+    let sh = h.state_shared()
+    let res = std.sync.Shared.with_mutex(sh) { mut st =>
+        load_extensions_locked(mut st)
+        let found: Option<str> = .None
+        for i in 0..st.extensions.len() {
+            let e = st.extensions[i]
+            if talk_core.constant_time_equal(e.token_sha256, hash) {
+                found = .Some(e.origin.clone())
+                break
+            }
+        }
+        found
+    }
+    std.sync.Shared.release_mutex(move sh)
+    res
+}
+
+pub fn store_extension_token(h: HostHandle, origin: str, token: str) -> bool needs { std.sys.Fs } {
+    let hash = talk_core.sha256_hex(token)
+    let sh = h.state_shared()
+    let ok = std.sync.Shared.with_mutex(sh) { mut st =>
+        load_extensions_locked(mut st)
+        // remove existing origin first, then append
+        let kept = Vec.new<ExtensionEntry>()
+        for i in 0..st.extensions.len() {
+            let e = st.extensions[i]
+            if e.origin != origin {
+                kept.push(ExtensionEntry { origin: e.origin.clone(), token_sha256: e.token_sha256.clone() })
+            }
+        }
+        kept.push(ExtensionEntry { origin: origin.clone(), token_sha256: hash.clone() })
+        st.extensions = kept
+        save_extensions_locked(st)
+        true
+    }
+    std.sync.Shared.release_mutex(move sh)
+    ok
+}
+
+pub fn revoke_extension(h: HostHandle, origin: str) -> bool needs { std.sys.Fs } {
+    let sh = h.state_shared()
+    let ok = std.sync.Shared.with_mutex(sh) { mut st =>
+        load_extensions_locked(mut st)
+        let kept = Vec.new<ExtensionEntry>()
+        for i in 0..st.extensions.len() {
+            let e = st.extensions[i]
+            if e.origin != origin {
+                kept.push(ExtensionEntry { origin: e.origin.clone(), token_sha256: e.token_sha256.clone() })
+            }
+        }
+        st.extensions = kept
+        save_extensions_locked(st)
+        true
+    }
+    std.sync.Shared.release_mutex(move sh)
+    ok
+}
+
+pub fn origin_paired(h: HostHandle, origin: str) -> bool {
+    let sh = h.state_shared()
+    let ok = std.sync.Shared.with_mutex(sh) { mut st =>
+        let found = false
+        for i in 0..st.runtime.settings.paired_origins.len() {
+            if st.runtime.settings.paired_origins[i] == origin { found = true }
+        }
+        found
+    }
+    std.sync.Shared.release_mutex(move sh)
+    ok
+}
+
+pub fn token_ok(expected: str, auth: str) -> bool {
+    if !auth.starts_with("Bearer ") { return false }
+    let got = auth[7u64..auth.len()]
+    talk_core.constant_time_equal(got, expected)
+}
+
+pub fn extension_allowed(method: Method, path: str) -> bool {
+    match method {
+        .Get => path == "/v1/health" || path == "/v1/player" || path == "/v1/events" || path == "/v1/voices",
+        .Post => path == "/v1/speak" || path.starts_with("/v1/player/"),
+        _ => false
+    }
+}
+
+fn pad4(n: u64) -> str {
+    let s = "${n}"
+    if n < 10u64 { "000${s}" } else if n < 100u64 { "00${s}" } else if n < 1000u64 { "0${s}" } else { s }
+}
+
+/// Start a pairing request. Requires an extension Origin; random bytes come from OS entropy.
+pub fn pair_request(h: HostHandle, origin_opt: Option<str>, now_ms: i64) -> Result<PairRequestBody, PairError> needs { std.sys.Random, HostBridge } {
+    let origin = match origin_opt {
+        .Some(o) => o,
+        .None => return .Err { error: .NeedsOrigin }
+    }
+    if !is_extension_origin(origin) || origin.len >= 160u64 {
+        return .Err { error: .NotExtension }
+    }
+    let raw16_opt: Option<Vec<u8>> = try { .Some(std.sys.Random.bytes(16u64)?) } catch { std.os.Errno { .. } => .None }
+    let raw16 = match raw16_opt {
+        .Some(v) => v,
+        .None => return .Err { error: .NotExtension }
+    }
+    let n2_opt: Option<Vec<u8>> = try { .Some(std.sys.Random.bytes(2u64)?) } catch { std.os.Errno { .. } => .None }
+    let n2 = match n2_opt {
+        .Some(v) => v,
+        .None => return .Err { error: .NotExtension }
+    }
+    let secret = talk_core.bytes_to_hex(raw16.view_of())
+    let code_num = 0u64
+    if n2.len() >= 2u64 {
+        let lo = n2[0].to_u64()
+        let hi = n2[1].to_u64()
+        code_num = (hi * 256u64 + lo) % 10000u64
+    }
+    let code = pad4(code_num)
+    let oh = origin_hash(origin)
+    let sh = h.state_shared()
+    let outcome = std.sync.Shared.with_mutex(sh) { mut st =>
+        // expire old pending
+        let kept = Vec.new<PairEntry>()
+        for i in 0..st.pairing_items.len() {
+            let p = st.pairing_items[i]
+            if p.status is .Pending && now_ms - p.created_ms > 120000i64 { continue }
+            kept.push(clone_pair(p))
+        }
+        st.pairing_items = kept
+        let waiting = false
+        for i in 0..st.pairing_items.len() {
+            if st.pairing_items[i].status is .Pending { waiting = true }
+        }
+        let cooling = false
+        for i in 0..st.pairing_denied.len() {
+            let d = st.pairing_denied[i]
+            if d.origin_hash == oh && now_ms < d.until_ms { cooling = true }
+        }
+        if waiting {
+            return Result<PairRequestBody, PairError>.Err { error: .Waiting }
+        }
+        if cooling {
+            return Result<PairRequestBody, PairError>.Err { error: .Cooling }
+        }
+        let id = st.pairing_next_id
+        st.pairing_next_id += 1u32
+        // if full drop the entry with smallest id
+        if st.pairing_items.len() >= 8u64 {
+            let min_i = 0u64
+            for i in 1..st.pairing_items.len() {
+                if st.pairing_items[i].id < st.pairing_items[min_i].id { min_i = i }
+            }
+            let _ = st.pairing_items.try_remove(min_i)
+        }
+        st.pairing_items.push(PairEntry {
+            id,
+            origin: origin.clone(),
+            secret: secret.clone(),
+            code: code.clone(),
+            created_ms: now_ms,
+            token: "",
+            status: .Pending,
+        })
+        Result<PairRequestBody, PairError>.Ok {
+            value: PairRequestBody { pair_id: id, secret: secret.clone(), code: code.clone() }
+        }
+    }
+    let accepted = outcome is .Ok
+    if accepted {
+        std.sync.Shared.with_mutex(sh) { mut st =>
+            let _ = st
+        }
+        // emit event after unlocking
+    }
+    std.sync.Shared.release_mutex(move sh)
+    match move outcome {
+        .Ok(v) => {
+            emit_pair_request(h, v.pair_id, v.code.clone())
+            Result<PairRequestBody, PairError>.Ok { value: v }
+        }
+        .Err(e) => Result<PairRequestBody, PairError>.Err { error: e }
+    }
+}
+
+fn emit_pair_request(h: HostHandle, id: u32, code: str) needs { HostBridge } {
+    let sh = h.state_shared()
+    std.sync.Shared.with_mutex(sh) { mut st =>
+        st.runtime.emit(talk_core.Event { kind: .PairRequest, index: id, state: code.clone() })
+    }
+    std.sync.Shared.release_mutex(move sh)
+    wake_ui()
+}
+
+/// GET /v1/pair/{id}?secret=... status; approved tokens are handed out once.
+pub fn pair_status(h: HostHandle, id: u32, secret: str) -> PairStatusBody {
+    let sh = h.state_shared()
+    let res = std.sync.Shared.with_mutex(sh) { mut st =>
+        let status = "unknown"
+        let token: Option<str> = .None
+        for i in 0..st.pairing_items.len() {
+            let p = st.pairing_items[i]
+            if p.id != id || p.secret != secret { continue }
+            match p.status {
+                .Pending => { status = "pending" }
+                .Denied => {
+                    status = "denied"
+                    let _ = st.pairing_items.try_remove(i)
+                }
+                .Approved => {
+                    status = "approved"
+                    token = .Some(p.token.clone())
+                    let _ = st.pairing_items.try_remove(i)
+                }
+            }
+            break
+        }
+        PairStatusBody { status: status.clone(), token }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    res
+}
+
+pub fn pair_list(h: HostHandle) -> PairListBody {
+    let sh = h.state_shared()
+    let res = std.sync.Shared.with_mutex(sh) { mut st =>
+        let pending = Vec.new<PairPendingBody>()
+        for i in 0..st.pairing_items.len() {
+            let p = st.pairing_items[i]
+            if p.status is .Pending {
+                pending.push(PairPendingBody { id: p.id, origin: p.origin.clone(), code: p.code.clone() })
+            }
+        }
+        let paired = Vec.new<str>()
+        for i in 0..st.runtime.settings.paired_origins.len() {
+            paired.push(st.runtime.settings.paired_origins[i].clone())
+        }
+        PairListBody { pending, paired }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    res
+}
+
+pub fn issue_extension_token() -> Option<str> needs { std.sys.Random } {
+    let raw_opt: Option<Vec<u8>> = try { .Some(std.sys.Random.bytes(32u64)?) } catch { std.os.Errno { .. } => .None }
+    match raw_opt {
+        .Some(raw) => .Some(talk_core.bytes_to_hex(raw.view_of())),
+        .None => .None
+    }
+}
+
+/// Approve or deny a pending pairing request. Returns (approved, origin) when found.
+pub fn pair_decide(h: HostHandle, id: u32, approve: bool, token: str, now_ms: i64) -> Option<(bool, str)> needs { std.sys.Fs, HostBridge } {
+    let sh = h.state_shared()
+    let found = std.sync.Shared.with_mutex(sh) { mut st =>
+        let found_pair: Option<(bool, str)> = .None
+        for i in 0..st.pairing_items.len() {
+            let p_id = st.pairing_items[i].id
+            let p_pending = st.pairing_items[i].status is .Pending
+            if p_id != id || !p_pending { continue }
+            let p_origin = st.pairing_items[i].origin.clone()
+            if approve {
+                st.pairing_items[i].token = token.clone()
+                found_pair = .Some((true, p_origin))
+            } else {
+                st.pairing_items[i].status = .Denied
+                let oh = origin_hash(p_origin)
+                if st.pairing_denied.len() >= 8u64 {
+                    let oldest_idx = 0u64
+                    for k in 1..st.pairing_denied.len() {
+                        if st.pairing_denied[k].until_ms < st.pairing_denied[oldest_idx].until_ms { oldest_idx = k }
+                    }
+                    let _ = st.pairing_denied.try_remove(oldest_idx)
+                }
+                st.pairing_denied.push(DeniedEntry { origin_hash: oh, until_ms: now_ms + 60000i64 })
+                found_pair = .Some((false, p_origin))
+            }
+            break
+        }
+        found_pair
+    }
+    std.sync.Shared.release_mutex(move sh)
+    let (approved, origin) = match found {
+        .Some(v) => v,
+        .None => return .None
+    }
+    if approved {
+        let _ = store_extension_token(h, origin, token)
+        add_paired_origin(h, origin)
+        let sh2 = h.state_shared()
+        std.sync.Shared.with_mutex(sh2) { mut st =>
+            for i in 0..st.pairing_items.len() {
+                if st.pairing_items[i].id == id && (st.pairing_items[i].status is .Pending) {
+                    st.pairing_items[i].status = .Approved
+                }
+            }
+        }
+        std.sync.Shared.release_mutex(move sh2)
+    }
+    .Some((approved, origin))
+}
+
+fn add_paired_origin(h: HostHandle, origin: str) needs { std.sys.Fs, HostBridge } {
+    let sh = h.state_shared()
+    let settings_opt: Option<talk_core.Settings> = std.sync.Shared.with_mutex(sh) { mut st =>
+        let already = false
+        for i in 0..st.runtime.settings.paired_origins.len() {
+            if st.runtime.settings.paired_origins[i] == origin { already = true }
+        }
+        if already {
+            Option<talk_core.Settings>.None
+        } else {
+            let s = talk_core.clone_settings(st.runtime.settings)
+            s.paired_origins.push(origin.clone())
+            Option<talk_core.Settings>.Some { value: s }
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    match settings_opt {
+        .Some(s) => { let _ = apply_settings(h, s) },
+        .None => {}
+    }
+}
+
+pub fn pair_forget(h: HostHandle, origin: str) -> bool needs { std.sys.Fs, HostBridge } {
+    let _ = revoke_extension(h, origin)
+    let sh = h.state_shared()
+    let settings_opt: Option<talk_core.Settings> = std.sync.Shared.with_mutex(sh) { mut st =>
+        let s = talk_core.clone_settings(st.runtime.settings)
+        let keep = Vec.new<str>()
+        for i in 0..s.paired_origins.len() {
+            if s.paired_origins[i] != origin { keep.push(s.paired_origins[i].clone()) }
+        }
+        s.paired_origins = keep
+        Option<talk_core.Settings>.Some { value: s }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    match settings_opt {
+        .Some(s) => apply_settings(h, s),
+        .None => false
+    }
+}

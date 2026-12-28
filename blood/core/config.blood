@@ -240,3 +240,13 @@ pub fn clone_settings(s: Settings) -> Settings {
         briefing: clone_briefing(s.briefing),
     }
 }
+
+pub fn clone_paths(p: Paths) -> Paths {
+    Paths {
+        root: p.root.clone(),
+        settings: p.settings.clone(),
+        token: p.token.clone(),
+        models: p.models.clone(),
+        logs: p.logs.clone(),
+    }
+}

@@ -8,6 +8,8 @@
     <string>Talk to Me</string>
     <key>CFBundleExecutable</key>
     <string>TalkToMe</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>dev.talktome.app</string>
     <key>CFBundlePackageType</key>

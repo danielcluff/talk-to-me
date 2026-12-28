@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Talk to Me — Listening</title>
+  <desc>A single blue speech bubble with a white waveform on a navy tile.</desc>
+  <defs>
+    <!-- The tile occupies 824 units. Each corner eases into both straight edges. -->
+    <path id="tile" d="M390 100 H634
+      C728 100 786 100 834 129 C861 144 880 163 895 190 C924 238 924 296 924 390
+      V634 C924 728 924 786 895 834 C880 861 861 880 834 895 C786 924 728 924 634 924
+      H390 C296 924 238 924 190 895 C163 880 144 861 129 834 C100 786 100 728 100 634
+      V390 C100 296 100 238 129 190 C144 163 163 144 190 129 C238 100 296 100 390 100 Z"/>
+
+    <path id="bubble" d="M458 194 H566 C739 194 830 287 830 457 V528
+      C830 696 739 783 566 783 H449 Q420 783 396 792
+      C355 810 310 823 270 830 Q255 832 258 818
+      Q276 761 276 723 Q276 712 267 704
+      C220 661 194 602 194 528 V457 C194 287 285 194 458 194 Z"/>
+
+    <!-- Relative heights follow the six moving bars in the menu bar. -->
+    <g id="waveform">
+      <rect x="269" y="445" width="56" height="96" rx="28"/>
+      <rect x="355" y="384" width="56" height="218" rx="28"/>
+      <rect x="441" y="323" width="56" height="340" rx="28"/>
+      <rect x="527" y="404" width="56" height="178" rx="28"/>
+      <rect x="613" y="358" width="56" height="270" rx="28"/>
+      <rect x="699" y="435" width="56" height="116" rx="28"/>
+    </g>
+
+    <!-- Keep the gaps between bars open on the smaller pixel grids. -->
+    <g id="waveform-16" transform="translate(40 40) scale(59)">
+      <rect x="4" y="6.4" width="1" height="2.5" rx=".5"/>
+      <rect x="6" y="4.65" width="1.75" height="6" rx=".875"/>
+      <rect x="9" y="6.15" width="1" height="3" rx=".5"/>
+      <rect x="11" y="5.4" width="1" height="4.5" rx=".5"/>
+    </g>
+    <g id="waveform-32" transform="translate(40 40) scale(29.5)">
+      <rect x="8" y="13.75" width="2" height="3.5" rx="1"/>
+      <rect x="11" y="11.75" width="2" height="7.5" rx="1"/>
+      <rect x="14" y="9.75" width="1.6" height="11.5" rx=".8"/>
+      <rect x="16.5" y="12.5" width="1.5" height="6" rx=".75"/>
+      <rect x="19" y="11" width="2" height="9" rx="1"/>
+      <rect x="22" y="13.5" width="2" height="4" rx="1"/>
+    </g>
+    <g id="waveform-64" transform="translate(24 24) scale(15.25)">
+      <rect x="16" y="27.5" width="4" height="6.5" rx="2"/>
+      <rect x="22" y="23.5" width="3.6" height="14.5" rx="1.8"/>
+      <rect x="27.5" y="19.5" width="3.5" height="22.5" rx="1.75"/>
+      <rect x="33" y="25" width="3.5" height="11.5" rx="1.75"/>
+      <rect x="38.4" y="21.75" width="3.6" height="18" rx="1.8"/>
+      <rect x="44" y="27" width="4" height="7.5" rx="2"/>
+    </g>
+
+    <!-- A soft outer shadow keeps the tile visible on light backgrounds. -->
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <use xlink:href="#tile" y="10" fill="#10213a" opacity=".2" filter="url(#shadow)"/>
+  <use xlink:href="#tile" fill="#152035"/>
+  <use xlink:href="#bubble" fill="#1299f5"/>
+  <use xlink:href="#waveform" fill="#ffffff"/>
+</svg>

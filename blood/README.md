@@ -78,7 +78,10 @@ cd blood && blood test .
   rendered until `Settings…` is chosen; clicking the status item toggles the
   Quick Panel (`NSMenu` is not attached). Closing the main window hides it
   and keeps the app in the menu bar; Quit is in the Quick Panel and sidebar.
-  Reopening the app while running (Dock/reopen event) shows the main window.
+  It stays an accessory app (no Dock icon or Cmd-Tab entry) while its windows
+  are hidden, and appears in Dock and Cmd-Tab with the app icon while a window
+  is open. Reopening the app while running (Dock/reopen event) shows the main
+  window.
 - **Quick Panel** (`⌥⇧T`, status-item click, or sidebar button): a compact
   Blood floating panel with playback, read selection/clipboard/file, briefing
   controls, Settings… and Quit.

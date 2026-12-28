@@ -169,6 +169,15 @@ int32_t btm_platform_init(void) {
         class_addMethod(delegateClass, @selector(application:openFiles:), (IMP)btm_app_open_files, "v@:@@");
     }
     if (NSApp) {
+        // The app starts hidden and may switch between accessory and regular
+        // activation policies. Set the bundle icon explicitly so it is ready
+        // for Dock and Cmd-Tab whenever a window makes the app regular.
+        NSBundle *bundle = [NSBundle mainBundle];
+        NSString *iconPath = [bundle pathForResource:@"AppIcon" ofType:@"icns"];
+        if (iconPath.length > 0) {
+            NSImage *icon = [[NSImage alloc] initWithContentsOfFile:iconPath];
+            if (icon) [NSApp setApplicationIconImage:icon];
+        }
         if (!g_services) g_services = [[BtmServiceProvider alloc] init];
         [NSApp setServicesProvider:g_services];
         NSUpdateDynamicServices();

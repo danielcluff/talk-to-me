@@ -3224,6 +3224,9 @@ pub fn main() -> u8 {
             return 2u8
         }
         let _ = sh.set_min_size(860.0, 560.0)
+        // The window starts hidden: stay a background menu-bar app until a
+        // window is actually shown.
+        let _ = sh.set_dock_icon_visible(false)
         let _ = Bridge.btm_status_init()
         init_hotkeys(mut state)
         let wake: Option<ui.FdWake> = sh.watch_fd(Bridge.btm_wake_fd(), 0u32)
@@ -3234,6 +3237,7 @@ pub fn main() -> u8 {
         let panel_w = ui.Scene.open_in<Msg>(2u64, 512u64, 380.0, 400.0)
         let panel_was_visible = false
         let window_was_visible = false
+        let dock_visible = false
         let panel_ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
         w.invalidate()
         let text = ui.OutlineText { advance: 8.2 }
@@ -3309,6 +3313,12 @@ pub fn main() -> u8 {
                 Bridge.btm_status_set(status_mode, status_dim)
             }
 
+            let want_dock = state.window_visible || state.panel_visible
+            if want_dock && !dock_visible {
+                let _ = sh.set_dock_icon_visible(true)
+                dock_visible = true
+            }
+
             if state.panel_visible != panel_was_visible {
                 panel_was_visible = state.panel_visible
                 if panel_sh.is_open() {
@@ -3324,6 +3334,11 @@ pub fn main() -> u8 {
                     w.invalidate()
                     Bridge.btm_activate_app()
                 }
+            }
+
+            if !want_dock && dock_visible {
+                let _ = sh.set_dock_icon_visible(false)
+                dock_visible = false
             }
 
             if state.window_visible {

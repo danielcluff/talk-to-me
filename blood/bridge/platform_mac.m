@@ -245,14 +245,11 @@ static NSImage *btm_status_animated_frame(NSUInteger phase) {
         (void)rect;
         [NSColor.blackColor setFill];
         const double t = ((double)phase / (double)BTM_STATUS_FRAME_COUNT) * 2.0 * M_PI;
+        // One shared pulse for every spike: all bars expand and contract
+        // together, keeping the waveform silhouette and timing in sync.
+        const double energy = 0.5 + 0.5 * sin(t * 2.0);
+        const CGFloat factor = (CGFloat)(0.46 + 0.54 * energy);
         for (int i = 0; i < 6; i++) {
-            // Two travelling waves (2 and 3 cycles per loop) keep the waveform
-            // silhouette while giving each spike its own equalizer-like bounce.
-            const double di = (double)i;
-            const double s1 = sin(t * 2.0 - di * 1.05);
-            const double s2 = sin(t * 3.0 + di * 0.65);
-            const double energy = 0.5 + 0.5 * (0.62 * s1 + 0.38 * s2);
-            const CGFloat factor = (CGFloat)(0.44 + 0.56 * energy);
             const CGFloat h = hs[i] * factor;
             const CGFloat y = 10.5 - h * 0.5;
             const CGFloat r = ws[i] * 0.5;

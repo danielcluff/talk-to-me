@@ -1,0 +1,98 @@
+namespace talk_core
+
+test "default settings match the Zig core" {
+    let s = Settings {}
+    assert s.model == "kokoro"
+    assert s.voice == ""
+    assert s.speed == 1.0
+    assert s.port == 9932u16
+    assert s.idle_unload_minutes == 15u32
+    assert s.code_blocks is .Announce
+    assert s.tables is .Announce
+    assert s.dedupe_seconds == 30u32
+    assert s.sources.len() == 0u64
+    assert s.paired_origins.len() == 0u64
+    assert s.dictionary.len() == 0u64
+    assert s.end_notice
+    assert s.end_notice_minutes == 10u32
+    assert !s.briefing.enabled
+    assert s.briefing.backend is .Codex
+    assert s.briefing.model == ""
+    assert s.briefing.ollama_url == "http://127.0.0.1:11434"
+    assert s.briefing.min_words == 60u32
+    assert s.briefing.timeout_seconds == 30u32
+    assert s.briefing.listen
+    assert s.briefing.listen_seconds == 4u32
+    assert s.briefing.recognizer == "apple"
+    assert s.briefing.yes_words.len() == 9u64
+    assert s.briefing.no_words.len() == 6u64
+}
+
+test "settings JSON keeps wire names, defaults and unknown keys" {
+    let s = settings_from_json("{\"port\":9952,\"unknown\":true}")
+    assert s.port == 9952u16
+    assert s.model == "kokoro"
+    assert s.briefing.backend is .Codex
+    let bad = settings_from_json("{not json")
+    assert bad.port == 9932u16
+}
+
+test "settings round-trip nested fields, map and dictionary" {
+    let text = "{\"model\":\"kokoro\",\"voice\":\"af_heart\",\"speed\":1.25,\"port\":9933,\"idle_unload_minutes\":5,\"code_blocks\":\"skip\",\"tables\":\"read\",\"dedupe_seconds\":0,\"sources\":{\"codex\":{\"enabled\":false,\"voice\":\"am_michael\",\"announce\":true,\"brief\":false}},\"paired_origins\":[\"https://example.com\"],\"dictionary\":[{\"from\":\"SQL\",\"to\":\"sequel\",\"case_sensitive\":true}],\"end_notice\":false,\"end_notice_minutes\":2,\"briefing\":{\"enabled\":true,\"backend\":\"ollama\",\"model\":\"qwen3\",\"ollama_url\":\"http://127.0.0.1:1234\",\"min_words\":25,\"timeout_seconds\":90,\"listen\":false,\"listen_seconds\":7,\"recognizer\":\"kokoro\",\"yes_words\":[\"yep\"],\"no_words\":[\"nah\"]}}"
+    let s = settings_from_json(text)
+    assert s.voice == "af_heart"
+    assert s.speed == 1.25
+    assert s.code_blocks is .Skip
+    assert s.tables is .Read
+    assert s.sources.len() == 1u64
+    let codex = s.sources.get("codex")?
+    assert !codex.enabled && codex.voice == "am_michael" && codex.announce && !codex.brief
+    assert s.paired_origins.len() == 1u64 && s.paired_origins[0] == "https://example.com"
+    assert s.dictionary.len() == 1u64
+    assert s.dictionary[0].from == "SQL" && s.dictionary[0].to == "sequel" && s.dictionary[0].case_sensitive
+    assert !s.end_notice && s.end_notice_minutes == 2u32
+    assert s.briefing.enabled && s.briefing.backend is .Ollama && s.briefing.model == "qwen3"
+    assert s.briefing.min_words == 25u32 && s.briefing.timeout_seconds == 90u32
+    assert !s.briefing.listen && s.briefing.listen_seconds == 7u32
+    assert s.briefing.yes_words.len() == 1u64 && s.briefing.yes_words[0] == "yep"
+    let encoded = settings_to_json(s)
+    let back = settings_from_json(encoded)
+    assert back.voice == "af_heart" && back.speed == 1.25 && back.port == 9933u16
+    assert back.code_blocks is .Skip && back.tables is .Read
+    assert back.sources.len() == 1u64 && back.dictionary.len() == 1u64
+    assert back.briefing.backend is .Ollama && back.briefing.enabled
+}
+
+test "paths from TALKTOME_HOME and HOME" {
+    let custom = paths_from(.Some("/tmp/work"), .Some("/Users/x"))?
+    assert custom.root == "/tmp/work"
+    assert custom.settings == "/tmp/work/settings.json"
+    assert custom.token == "/tmp/work/token"
+    assert custom.models == "/tmp/work/models"
+    assert custom.logs == "/tmp/work/logs"
+    let home = paths_from(.None, .Some("/Users/x"))?
+    assert home.root == "/Users/x/Library/Application Support/TalkToMe"
+    assert home.settings == "/Users/x/Library/Application Support/TalkToMe/settings.json"
+    assert home.token == "/Users/x/Library/Application Support/TalkToMe/token"
+    assert home.models == "/Users/x/Library/Application Support/TalkToMe/models"
+    assert home.logs == "/Users/x/Library/Logs/TalkToMe"
+    assert model_dir(home, "kokoro") == "/Users/x/Library/Application Support/TalkToMe/models/kokoro"
+}
+
+test "token trimming, validation and hex" {
+    assert trim_token("  abc\r\n\t") == "abc"
+    assert token_is_valid("  0123456789abcdef0123456789abcdef\n")
+    assert !token_is_valid("short")
+    let raw: [u8; 4] = [1u8, 15u8, 16u8, 255u8]
+    assert token_hex(raw) == "010f10ff"
+}
+
+test "source display names" {
+    assert source_name("claude-code") == "Claude"
+    assert source_name("codex") == "Codex"
+    assert source_name("opencode") == "OpenCode"
+    assert source_name("herdr") == "Herdr"
+    assert source_name("browser") == "Browser"
+    assert source_name("mcp") == "Agent"
+    assert source_name("custom") == "custom"
+}

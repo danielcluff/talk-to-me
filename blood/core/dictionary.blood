@@ -1,6 +1,7 @@
 /// Pronunciation dictionary: whole-word replacements applied before chunking.
 namespace talk_core
 
+@derive(std.Json)
 pub struct Entry {
     from: str
     to: str

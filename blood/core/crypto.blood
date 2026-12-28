@@ -1,0 +1,30 @@
+/// Hashing, HMAC and constant-time comparison used by the API and model downloads.
+namespace talk_core
+
+pub fn bytes_to_hex(bytes: [u8]) -> str {
+    let digits: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let out = std.bytes.Bytes.with_capacity(bytes.len * 2u64)
+    for i in 0..bytes.len {
+        let b = bytes[i]
+        out.push_byte(digits[(b >> 4u8).to_u64()])
+        out.push_byte(digits[(b & 15u8).to_u64()])
+    }
+    out.into_str() ?? ""
+}
+
+pub fn sha256_hex(data: str) -> str {
+    let bytes: [u8] = data
+    bytes_to_hex(std.crypto.sha256(bytes))
+}
+
+pub fn hmac_sha256_hex(key: str, data: str) -> str {
+    let kb: [u8] = key
+    let db: [u8] = data
+    bytes_to_hex(std.crypto.hmac_sha256(kb, db))
+}
+
+pub fn constant_time_equal(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    std.crypto.ct_eq(ab, bb)
+}

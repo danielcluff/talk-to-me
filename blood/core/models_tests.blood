@@ -1,0 +1,63 @@
+namespace talk_core
+
+priv fn cat_id(cat: Catalog, id: str) -> u64 {
+    match catalog_find_index(cat, id) {
+        .Some(i) => i,
+        .None => { assert false; 0u64 }
+    }
+}
+
+test "catalog loads every model" {
+    let cat = catalog_load()?
+    assert cat.models.len() == 13u64
+    assert catalog_find_index(cat, "kokoro") == .Some(0u64)
+    assert catalog_find_index(cat, "nope") is .None
+    let k = cat.models[0]
+    assert k.id == "kokoro" && k.kind is .Voice && k.recommended
+    assert k.pipeline == "kokoro" && k.default_voice == "af_heart"
+    assert k.voice_prefixes.len() == 4u64 && k.voice_contains.len() == 0u64
+    assert k.supports_speed
+    let .Some(kmm) = k.mmproj else { assert false; return }
+    assert kmm.file == "mmproj-Kokoro-82M-F16.gguf" && kmm.size == 208_456_512u64
+    assert model_total_size(k) == 270_230_752u64
+    let si = cat_id(cat, "qwen3-0.6b")
+    let s = cat.models[si]
+    assert s.kind is .Summary && s.mmproj is .None && !s.supports_speed
+    let vi = cat_id(cat, "voxtral-mini-3b")
+    assert cat.models[vi].kind is .Listening
+}
+
+test "english voice filtering" {
+    let cat = catalog_load()?
+    let k = cat.models[0]
+    assert model_is_english_voice(k, "af_heart")
+    assert model_is_english_voice(k, "bm_george")
+    assert !model_is_english_voice(k, "zf_xiaoxiao")
+    let zi = cat_id(cat, "zonos3-mini")
+    let z = cat.models[zi]
+    assert z.voice_contains.len() > 0u64
+    assert model_is_english_voice(z, "Savannah_en-American_F_1")
+    assert !model_is_english_voice(z, "Savannah_de-German_F_1")
+}
+
+test "local paths, installed sizes and download URLs" {
+    let cat = catalog_load()?
+    let k = cat.models[0]
+    let lp = local_paths("/tmp/models", k)
+    assert lp.dir == "/tmp/models/kokoro"
+    assert lp.model == "/tmp/models/kokoro/Kokoro-82M-F32.gguf"
+    assert lp.mmproj == "/tmp/models/kokoro/mmproj-Kokoro-82M-F16.gguf"
+    assert !is_installed(k, .None, .None)
+    assert !is_installed(k, .Some(61_774_240u64), .None)
+    assert !is_installed(k, .Some(1u64), .Some(208_456_512u64))
+    assert is_installed(k, .Some(61_774_240u64), .Some(208_456_512u64))
+    assert download_url(k, k.model) == "https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/ed4a98eab16351c7d803ff011e88267a5b036666/Kokoro-82M-F32.gguf"
+    assert part_path("/tmp/models/kokoro/x.gguf") == "/tmp/models/kokoro/x.gguf.part"
+    let si = cat_id(cat, "qwen3-0.6b")
+    let slp = local_paths("/tmp/models", cat.models[si])
+    assert slp.mmproj == ""
+    assert is_installed(cat.models[si], .Some(cat.models[si].model.size), .None)
+    let d = disk_file("model.gguf.part", 10u64)
+    assert d.partial && d.size == 10u64
+    assert !disk_file("model.gguf", 10u64).partial
+}

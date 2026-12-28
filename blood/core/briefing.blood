@@ -1,0 +1,141 @@
+/// Briefing prompt building and sanitizing (pure; child process execution is host code).
+namespace talk_core
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Backend { Codex, Claude, Opencode, Ollama, Local }
+
+pub const min_timeout_seconds: u32 = 3
+pub const max_timeout_seconds: u32 = 300
+pub const max_input_bytes: u64 = 48_000
+
+pub fn clamp_timeout(seconds: u32) -> u32 {
+    if seconds < min_timeout_seconds { min_timeout_seconds }
+    else if seconds > max_timeout_seconds { max_timeout_seconds }
+    else { seconds }
+}
+
+/// An Ollama address must be a plain http(s) URL: it receives every report.
+pub fn valid_ollama_url(url: str) -> bool {
+    let rest = if url.starts_with("http://") {
+        url[7u64..url.len()]
+    } else if url.starts_with("https://") {
+        url[8u64..url.len()]
+    } else {
+        return false
+    }
+    if rest.len() == 0u64 || rest.len() > 200u64 { return false }
+    for i in 0..rest.len() {
+        let ch = rest.byte(i)
+        if ch <= 32u8 || ch == 64u8 || ch == 34u8 || ch == 92u8 || ch >= 127u8 { return false }
+    }
+    true
+}
+
+pub const prompt_intro: str = """
+You turn a coding agent's end-of-turn report into a short spoken briefing for the person who asked for the work.
+Write 1 to 3 plain sentences, at most 60 words. No markdown, lists, code, file paths or URLs.
+Lead with the outcome. Then mention anything that failed or is blocked, and any question the agent is asking the person.
+Write it to be read aloud. Don't start with "The agent" and don't add a greeting.
+
+Report:
+
+"""
+
+pub const article_intro: str = """
+You summarize a web page for someone who will listen to the summary instead of reading the page.
+The page is given as light markdown: lines starting with # are headings, lines starting with - are list items.
+Start with one sentence on what the page is about and its main point.
+If the page has several sections under headings, then summarize each main section in order, one or two sentences each, naming the section in passing (for example "On pricing, ..."). Fold tiny or minor sections into a neighbor rather than skipping the page's structure.
+When a list matters, say what it covers and name its key items in a sentence, instead of reading it item by item.
+With no real sections, write 2 to 4 sentences in total. Stay under 250 words however long the page is.
+Write plain sentences only: no markdown, headings, bullet points, URLs or long quotes. Ignore navigation, ads, cookie notices, sign-up prompts and comments.
+Write it to be read aloud. Don't start with "This article" or "The page", and don't add a greeting.
+
+Page:
+
+"""
+
+pub enum Subject { Report, Article }
+
+pub fn build_prompt(subject: Subject, text: str) -> str {
+    let intro = match subject {
+        .Report => prompt_intro,
+        .Article => article_intro
+    }
+    let prefix = utf8_prefix(text, max_input_bytes)
+    std.text.concat(intro, prefix)
+}
+
+/// Strip  thinking blocks, ANSI escapes, markdown emphasis and surrounding
+/// whitespace; collapse lines into one paragraph.
+pub fn clean_brief(text: str) -> str {
+    let t = text
+    let close_think: Option<u64> = try { .Some(std.text.find(t, "</think>")?) } catch { std.NotFound => .None }
+    match close_think {
+        .Some(i) => { t = t[i + 8u64..t.len()] }
+        .None => {}
+    }
+    let out = std.bytes.Bytes.with_capacity(t.len())
+    let prev_space = true
+    let i: u64 = 0u64
+    while i < t.len() {
+        let ch = t.byte(i)
+        if ch == 27u8 {
+            i += 1u64
+            if i < t.len() && t.byte(i) == 91u8 {
+                while i + 1u64 < t.len() {
+                    let nxt = t.byte(i + 1u64)
+                    if nxt >= 64u8 && nxt <= 126u8 { break }
+                    i += 1u64
+                }
+                i += 1u64
+            }
+            i += 1u64
+            continue
+        }
+        if ch == 42u8 || ch == 96u8 || ch == 35u8 {
+            i += 1u64
+            continue
+        }
+        let space = ch == 32u8 || ch == 10u8 || ch == 13u8 || ch == 9u8
+        if space {
+            if !prev_space { out.push_byte(32u8) }
+        } else {
+            out.push_byte(ch)
+        }
+        prev_space = space
+        i += 1u64
+    }
+    let built = out.into_str() ?? ""
+    std.text.trim_matches(built, " ")
+}
+
+priv fn trim_exact_start(s: str, cut: str) -> str {
+    let at: u64 = 0u64
+    while at < s.len() {
+        let b = s.byte(at)
+        let matched = if b == 32u8 { cut.contains(" ") } else if b == 9u8 { cut.contains("\t") } else if b == 10u8 { cut.contains("\n") } else if b == 13u8 { cut.contains("\r") } else { false }
+        if !matched { break }
+        at += 1u64
+    }
+    s[at..s.len()].clone()
+}
+
+/// The report's first paragraph, for when summarizing fails.
+pub fn first_paragraph(report: str) -> str {
+    let rest = trim_exact_start(std.text.trim_matches(report, " \t\r\n"), " \t\r\n")
+    while rest.len() > 0u64 && rest.byte(0u64) == 35u8 {
+        let nl: Option<u64> = try { .Some(std.text.find(rest, "\n")?) } catch { std.NotFound => .None }
+        match nl {
+            .Some(i) => { rest = trim_exact_start(rest[i + 1u64..rest.len()], " \t\r\n") }
+            .None => { break }
+        }
+    }
+    let end: Option<u64> = try { .Some(std.text.find(rest, "\n\n")?) } catch { std.NotFound => .None }
+    let para = match end {
+        .Some(i) => rest[0..i].clone(),
+        .None => rest.clone()
+    }
+    utf8_prefix(para, 400u64)
+}

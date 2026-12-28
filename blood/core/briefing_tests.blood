@@ -1,0 +1,35 @@
+namespace talk_core
+
+test "clean strips think blocks, ansi and markdown" {
+    let out = clean_brief(" thinkinghmm</think>\n\u{1b}[1m**Done.**\u{1b}[0m Tests\n pass.\n")
+    assert out == "Done. Tests pass."
+}
+
+test "ollama urls" {
+    assert valid_ollama_url("http://127.0.0.1:11434")
+    assert valid_ollama_url("https://gpu-box.local:11434/")
+    assert !valid_ollama_url("file:///etc/passwd")
+    assert !valid_ollama_url("http://user@evil.example")
+    assert !valid_ollama_url("http://a b")
+    assert !valid_ollama_url("http://")
+}
+
+test "timeouts are bounded" {
+    assert clamp_timeout(0u32) == 3u32
+    assert clamp_timeout(999_999u32) == 300u32
+    assert clamp_timeout(30u32) == 30u32
+}
+
+test "first paragraph skips a heading" {
+    assert first_paragraph("# Summary\n\nI fixed the parser.\n\nMore.") == "I fixed the parser."
+}
+
+test "prompt intro and input cap" {
+    assert std.text.ends_with(prompt_intro, "Report:\n")
+    assert std.text.ends_with(article_intro, "Page:\n")
+    let p = build_prompt(.Report, "hello")
+    assert std.text.ends_with(p, "Report:\nhello")
+    let long = std.text.repeat("a", 50_000u64)
+    let built = build_prompt(.Article, long)
+    assert built.len() == article_intro.len() + 48_000u64
+}

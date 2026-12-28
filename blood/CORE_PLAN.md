@@ -68,9 +68,12 @@ engine and minimal OS adapters native.
 
 ## Immediate status
 
-- Added `blood/core` package (`caps: []`) with pure Blood:
-  `utf8.blood`, `dictionary.blood`, `title_turn.blood`, `chunk.blood`,
-  `plain.blood` and sibling `_tests.blood` files (16 tests passing).
-- Markdown `toBlocks` currently still uses `md4c` in Zig; next step is to choose
-  either Blood's `pkg/md` event stream or a pure Blood adapter, then port config/
-  model catalog and start the Blood core runtime/FFI seam.
+- `blood/core` package (`caps: []`, dependency on Blood `pkg/md`) now has pure
+  Blood text pipeline (`utf8`, `dictionary`, `title_turn`, `chunk`, `plain`,
+  `markdown` via `md.parse_events`), settings/config path + JSON rules and
+  briefing prompt/clean helpers, SHA-256/HMAC helpers and embedded model catalog
+  with install/download URL logic. 37 unit tests passing; no `md4c`/libtalk
+  dependency in the core package.
+- Next: port the pure core runtime state machine (queue/jobs/history format)
+  behind fake engine/audio/clock test doubles, then wire the thin native engine
+  C ABI seam and the HTTP API in the root package.

@@ -1,0 +1,40 @@
+namespace talk_core
+
+priv fn md_expect(md_text: str, opts: MarkdownOptions, want: [str]) {
+    let got = markdown_to_blocks(md_text, opts)
+    assert got.len() == want.len()
+    for i in 0..want.len() { assert got[i] == want[i] }
+}
+
+test "headings, paragraphs and lists become punctuated blocks" {
+    md_expect("# Summary\n\nI fixed the **parser** and the\nchunker.\n\n- first item\n- second item!", MarkdownOptions {}, [
+        "Summary.", "I fixed the parser and the chunker.", "first item.", "second item!"
+    ])
+}
+
+test "code blocks are announced, inline code is read" {
+    md_expect("Run `zig build` now:\n\n```sh\nzig build --release\n```\n\nDone.", MarkdownOptions {}, [
+        "Run zig build now:", "Code block.", "Done."
+    ])
+    md_expect("Before.\n\n```\nx = 1\n```\n", MarkdownOptions { code_blocks: .Skip }, ["Before."])
+}
+
+test "links read their text, bare URLs their domain" {
+    md_expect("See [the docs](https://example.com/a/b) or https://www.github.com/x/y for more.", MarkdownOptions {}, [
+        "See the docs or github.com for more."
+    ])
+}
+
+test "tables read cells row by row" {
+    md_expect("| a | b |\n|---|---|\n| 1 | 2 |\n", MarkdownOptions { tables: .Read }, [
+        ", a, b.", ", 1, 2."
+    ])
+}
+
+test "tables are announced with their row count" {
+    md_expect("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n", MarkdownOptions {}, ["Table with 2 rows."])
+}
+
+test "emoji and box drawing are dropped, arrows read as to" {
+    md_expect("✅ Tests pass 🎉 and A → B", MarkdownOptions {}, ["Tests pass and A to B."])
+}

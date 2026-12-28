@@ -1,0 +1,206 @@
+/// Markdown -> speakable blocks, using Blood's pure-Blood `md` parser.
+namespace talk_core
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum CodeBlocks { Announce, Skip, Read }
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Tables { Announce, Skip, Read }
+
+pub struct MarkdownOptions {
+    code_blocks: CodeBlocks = .Announce
+    tables: Tables = .Announce
+    images: bool = false
+}
+
+priv struct MdState {
+    out: std.bytes.Bytes
+    blocks: Vec<str>
+    mute: u64 = 0u64
+}
+
+pub fn append_speakable_bytes(mut out: std.bytes.Bytes, bytes: [u8]) {
+    append_speakable(mut out, std.text.from_utf8_lossy(bytes))
+}
+
+priv fn md_flush(mut st: MdState) {
+    let trimmed = st.out.to_str() ?? ""
+    let t = trimmed.trim()
+    if t.len() == 0u64 {
+        st.out.clear()
+        return
+    }
+    let out = std.bytes.Bytes.with_capacity(t.len() + 2u64)
+    let prev_space = false
+    for i in 0..t.len() {
+        let ch = t.byte(i)
+        let space = ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+        if space {
+            if !prev_space { out.push_byte(32u8) }
+        } else {
+            out.push_byte(ch)
+        }
+        prev_space = space
+    }
+    let s = out.into_str_lossy()
+    let final = if md_ends_with_terminal(s) {
+        s
+    } else {
+        let x = s.clone()
+        x.push(".")
+        x
+    }
+    st.blocks.push(final)
+    st.out.clear()
+}
+
+priv fn md_emit(mut st: MdState, text: str) {
+    md_flush(mut st)
+    st.blocks.push(text.clone())
+}
+
+priv fn md_ends_with_terminal(text: str) -> bool {
+    let n: u64 = text.len()
+    let i: u64 = n
+    while i > 0u64 {
+        let ch = text.byte(i - 1u64)
+        if ch == 41u8 || ch == 34u8 || ch == 39u8 || ch == 93u8 || ch == 42u8 || ch == 95u8 {
+            i -= 1u64
+            continue
+        }
+        return ch == 46u8 || ch == 33u8 || ch == 63u8 || ch == 58u8 || ch == 59u8
+    }
+    false
+}
+
+priv fn md_append_bytes(mut st: MdState, bytes: [u8]) {
+    if st.mute > 0u64 { return }
+    append_speakable_bytes(mut st.out, bytes)
+}
+
+priv fn md_inline_item(mut st: MdState, item: md.Inline, opts: MarkdownOptions) {
+    match item {
+        md.Inline.Text { text } => md_append_bytes(mut st, text),
+        md.Inline.Code { text } => {
+            if st.mute == 0u64 {
+                let s = std.text.from_utf8_lossy(text)
+                st.out.push_str(" ")
+                append_speakable(mut st.out, s)
+                st.out.push_str(" ")
+            }
+        }
+        md.Inline.Html { .. } => {}
+        md.Inline.Autolink { kind, text, .. } => {
+            if st.mute == 0u64 {
+                let s = std.text.from_utf8_lossy(text)
+                let dom = url_domain(s)
+                append_speakable(mut st.out, dom)
+            }
+        }
+        md.Inline.Open { .. } | md.Inline.Close { .. } => {}
+        md.Inline.Link { .. } | md.Inline.EndLink => {}
+        md.Inline.Image { .. } => {
+            if !opts.images { st.mute += 1u64 }
+        }
+        md.Inline.EndImage => {
+            if !opts.images && st.mute > 0u64 { st.mute -= 1u64 }
+        }
+        md.Inline.Break { .. } => {
+            if st.mute == 0u64 { st.out.push_byte(32u8) }
+        }
+    }
+}
+
+priv fn md_inline(mut st: MdState, mut inl: md.Inlines, bytes: [u8], opts: MarkdownOptions) {
+    inl.parse(bytes, |item| { md_inline_item(mut st, item, opts) })
+}
+
+priv fn md_inline_cell(mut st: MdState, mut inl: md.Inlines, bytes: [u8], opts: MarkdownOptions) {
+    inl.parse_cell(bytes, |item| { md_inline_item(mut st, item, opts) })
+}
+
+pub fn markdown_to_blocks(src: str, opts: MarkdownOptions) -> Vec<str> {
+    let st = MdState { out: std.bytes.Bytes.new(), blocks: Vec.new<str>() }
+    md.parse_events(src, .Gfm, |batch, mut inl| {
+        for i in 0..batch.events.len {
+            let ev = batch.events[i]
+            match ev {
+                md.Block.Heading { text, .. } => {
+                    md_flush(mut st)
+                    md_inline(mut st, mut inl, batch.text[text.start..text.end], opts)
+                    md_flush(mut st)
+                }
+                md.Block.Para { text, .. } => {
+                    md_flush(mut st)
+                    md_inline(mut st, mut inl, batch.text[text.start..text.end], opts)
+                    md_flush(mut st)
+                }
+                md.Block.Code { text, .. } => {
+                    md_flush(mut st)
+                    match opts.code_blocks {
+                        .Read => {
+                            md_append_bytes(mut st, batch.text[text.start..text.end])
+                            md_flush(mut st)
+                        }
+                        .Announce => md_emit(mut st, "Code block."),
+                        .Skip => {}
+                    }
+                }
+                md.Block.Raw { .. } => {}
+                md.Block.Table { text, layout } => {
+                    md_flush(mut st)
+                    match opts.tables {
+                        .Read => {
+                            let tbl = batch.text[text.start..text.end]
+                            for ci in layout.start..layout.end {
+                                st.out.push_str(", ")
+                                md_inline_cell(mut st, mut inl, batch.columns[ci].cell.slice(tbl), opts)
+                            }
+                            md_flush(mut st)
+                            let at: u64 = layout.body
+                            while at < tbl.len {
+                                let nl = std.bytes.find_byte(tbl, at, tbl.len, 10u8)
+                                let row = tbl[at..nl]
+                                let cells: Vec<md.Span> = Vec.new<md.Span>()
+                                md.split_table_row(row, mut cells)
+                                for ci in 0..cells.len() {
+                                    st.out.push_str(", ")
+                                    md_inline_cell(mut st, mut inl, cells[ci].slice(row), opts)
+                                }
+                                md_flush(mut st)
+                                at = if nl < tbl.len { nl + 1u64 } else { tbl.len }
+                            }
+                        }
+                        .Announce => {
+                            let rows = md_table_body_rows(batch.text[text.start..text.end], layout.body)
+                            if rows == 1u64 {
+                                md_emit(mut st, "Table with 1 row.")
+                            } else {
+                                md_emit(mut st, "Table with ${rows} rows.")
+                            }
+                        }
+                        .Skip => {}
+                    }
+                }
+                md.Block.Item { .. } => md_flush(mut st),
+                md.Block.EndItem => md_flush(mut st),
+                md.Block.Quote { .. } | md.Block.EndQuote { .. } => md_flush(mut st),
+                md.Block.EndList { .. } | md.Block.Rule => md_flush(mut st),
+            }
+        }
+    })
+    md_flush(mut st)
+    st.blocks
+}
+
+priv fn md_table_body_rows(tbl: [u8], body: u64) -> u64 {
+    let at: u64 = body
+    let rows: u64 = 0u64
+    while at < tbl.len {
+        let nl = std.bytes.find_byte(tbl, at, tbl.len, 10u8)
+        if nl > at { rows += 1u64 }
+        at = if nl < tbl.len { nl + 1u64 } else { tbl.len }
+    }
+    rows
+}

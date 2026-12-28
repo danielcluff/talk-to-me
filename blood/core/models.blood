@@ -1,0 +1,127 @@
+/// Model catalog and pure download/install logic.
+namespace talk_core
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum ModelKind { Voice, Summary, Listening }
+
+@derive(std.Json)
+pub struct ModelFile {
+    file: str
+    size: u64
+    sha256: str
+}
+
+@derive(std.Json)
+pub struct Model {
+    id: str
+    kind: ModelKind = .Voice
+    name: str
+    description: str = ""
+    recommended: bool = false
+    pipeline: str
+    repo: str
+    revision: str
+    model: ModelFile
+    /// voice and listening models have a projector; summary models don't
+    mmproj: Option<ModelFile> = .None
+    default_voice: str
+    /// English voice filter (name prefixes); empty = all voices
+    voice_prefixes: Vec<str> = []
+    /// English voice filter (substrings, e.g. "_en-"); empty = no filter
+    voice_contains: Vec<str> = []
+    supports_speed: bool = true
+}
+
+@derive(std.Json)
+priv struct CatalogFile {
+    models: Vec<Model>
+}
+
+pub struct Catalog {
+    models: Vec<Model>
+}
+
+pub fn catalog_from_json(text: str) -> Catalog fails { std.json.Bad } {
+    let f = std.json.decode<CatalogFile>(text)?
+    Catalog { models: f.models }
+}
+
+pub fn catalog_load() -> Catalog fails { std.json.Bad } {
+    catalog_from_json(catalog_json)?
+}
+
+pub fn catalog_find_index(c: Catalog, id: str) -> Option<u64> {
+    for i in 0..c.models.len() {
+        if c.models[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn model_total_size(m: Model) -> u64 {
+    match m.mmproj {
+        .Some(mm) => m.model.size + mm.size,
+        .None => m.model.size
+    }
+}
+
+pub fn model_is_english_voice(m: Model, voice: str) -> bool {
+    if m.voice_prefixes.len() == 0u64 && m.voice_contains.len() == 0u64 { return true }
+    for i in 0..m.voice_prefixes.len() {
+        if voice.starts_with(m.voice_prefixes[i]) { return true }
+    }
+    for i in 0..m.voice_contains.len() {
+        if voice.contains(m.voice_contains[i]) { return true }
+    }
+    false
+}
+
+pub struct LocalPaths {
+    dir: str
+    model: str
+    /// empty when the model has no projector
+    mmproj: str
+}
+
+pub fn local_paths(models_root: str, m: Model) -> LocalPaths {
+    let dir = path_join(models_root, m.id)
+    let mm = match m.mmproj {
+        .Some(f) => path_join(dir, f.file),
+        .None => ""
+    }
+    LocalPaths {
+        dir,
+        model: path_join(dir, m.model.file),
+        mmproj: mm,
+    }
+}
+
+/// Installed = both files present with the catalog size (hashes are checked when downloading).
+pub fn is_installed(m: Model, model_size: Option<u64>, mmproj_size: Option<u64>) -> bool {
+    match model_size {
+        .Some(s) => if s != m.model.size { return false },
+        .None => return false
+    }
+    match m.mmproj {
+        .None => true,
+        .Some(mm) => match mmproj_size {
+            .Some(s) => s == mm.size,
+            .None => false
+        }
+    }
+}
+
+pub fn download_url(m: Model, f: ModelFile) -> str {
+    "https://huggingface.co/${m.repo}/resolve/${m.revision}/${f.file}"
+}
+
+pub fn part_path(path: str) -> str {
+    "${path}.part"
+}
+
+/// What a model folder holds on disk: finished files and partial downloads.
+pub struct DiskFile { name: str, size: u64, partial: bool }
+
+pub fn disk_file(name: str, size: u64) -> DiskFile {
+    DiskFile { name: name.clone(), size, partial: name.ends_with(".part") }
+}

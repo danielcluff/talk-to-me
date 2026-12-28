@@ -1,0 +1,180 @@
+/// Paths, settings and API token rules (pure data; disk I/O lives in the host layer).
+namespace talk_core
+
+pub const default_port: u16 = 9932
+
+/// Per-source behavior (key: source app, e.g. "claude-code", "codex").
+@derive(std.Json)
+pub struct SourceSettings {
+    /// false: jobs from this source are dropped ("muted")
+    enabled: bool = true
+    /// empty: the global voice
+    voice: str = ""
+    /// say who is speaking first, e.g. "Claude, in talk-to-me."
+    announce: bool = false
+    /// while briefings are on: summarize this source's replies (else read in full)
+    brief: bool = true
+}
+
+/// Briefings: summarize agent replies, then offer the full report.
+@derive(std.Json)
+pub struct Briefing {
+    enabled: bool = false
+    backend: Backend = .Codex
+    /// model for the backend; empty = the tool's default
+    model: str = ""
+    ollama_url: str = "http://127.0.0.1:11434"
+    /// shorter replies are read in full
+    min_words: u32 = 60
+    timeout_seconds: u32 = 30
+    /// listen for "yes" / "no" after the question (the app does the listening)
+    listen: bool = true
+    listen_seconds: u32 = 4
+    /// "apple" or a local recognizer model id
+    recognizer: str = "apple"
+    yes_words: Vec<str> = ["yes", "yeah", "yep", "sure", "read it", "go ahead", "okay", "ok", "please"]
+    no_words: Vec<str> = ["no", "nope", "skip", "not now", "later", "no thanks"]
+}
+
+@derive(std.Json)
+pub struct Settings {
+    model: str = "kokoro"
+    /// empty: the model's default voice
+    voice: str = ""
+    speed: f32 = 1.0
+    port: u16 = default_port
+    idle_unload_minutes: u32 = 15
+    code_blocks: CodeBlocks = .Announce
+    tables: Tables = .Announce
+    /// identical text from the same source within this window is dropped
+    dedupe_seconds: u32 = 30
+    sources: std.Map<str, SourceSettings> = std.Map.new()
+    /// browser extensions allowed to call the API (Origin header values),
+    /// added by approving a pairing request
+    paired_origins: Vec<str> = []
+    /// pronunciation dictionary, applied before sentence splitting
+    dictionary: Vec<Entry> = []
+    /// say "End of document." after a long read (files, selection, clipboard,
+    /// browser pages; never agent replies or messages)
+    end_notice: bool = true
+    /// what counts as long: the estimated reading time, in minutes
+    end_notice_minutes: u32 = 10
+    briefing: Briefing = Briefing {}
+}
+
+/// Spoken and displayed name of a source app.
+pub fn source_name(app: str) -> str {
+    if app == "claude-code" { return "Claude" }
+    if app == "codex" { return "Codex" }
+    if app == "opencode" { return "OpenCode" }
+    if app == "herdr" { return "Herdr" }
+    if app == "browser" { return "Browser" }
+    if app == "mcp" { return "Agent" }
+    app.clone()
+}
+
+pub struct Paths {
+    root: str
+    settings: str
+    token: str
+    models: str
+    logs: str
+}
+
+priv fn path_has_slash(s: str) -> bool { s.byte(s.len() - 1u64) == 47u8 }
+
+pub fn path_join(a: str, b: str) -> str {
+    if a.len() == 0u64 { return b.clone() }
+    if b.len() == 0u64 { return a.clone() }
+    if path_has_slash(a) || b.byte(0u64) == 47u8 { return std.text.concat(a, b) }
+    let out = std.bytes.Bytes.with_capacity(a.len() + b.len() + 1u64)
+    out.push_str(a)
+    out.push_byte(47u8)
+    out.push_str(b)
+    out.into_str() ?? b.clone()
+}
+
+/// Paths from the environment values (`TALKTOME_HOME` and `HOME`).
+pub fn paths_from(talktome_home: Option<str>, home: Option<str>) -> Paths fails { std.Malformed } {
+    match talktome_home {
+        .Some(h) => {
+            let root = h.clone()
+            let logs = path_join(root, "logs")
+            return Paths {
+                root,
+                settings: path_join(root, "settings.json"),
+                token: path_join(root, "token"),
+                models: path_join(root, "models"),
+                logs,
+            }
+        }
+        .None => {
+            let h = match home {
+                .Some(v) => v,
+                .None => fail std.Malformed { at: 0u64 }
+            }
+            return paths_home(h)
+        }
+    }
+}
+
+priv fn paths_home(home: str) -> Paths {
+    let root = path_join(path_join(path_join(home, "Library"), "Application Support"), "TalkToMe")
+    let logs = path_join(path_join(path_join(home, "Library"), "Logs"), "TalkToMe")
+    Paths {
+        root,
+        settings: path_join(root, "settings.json"),
+        token: path_join(root, "token"),
+        models: path_join(root, "models"),
+        logs,
+    }
+}
+
+/// Paths for a given HOME (the app and libtalk have no environ map).
+pub fn paths_from_home(home: str) -> Paths {
+    paths_home(home)
+}
+
+pub fn model_dir(paths: Paths, id: str) -> str {
+    path_join(paths.models, id)
+}
+
+/// Decode settings JSON. Missing keys take defaults; unknown keys are ignored;
+/// invalid JSON yields defaults (matching the app's load behavior).
+pub fn settings_from_json(text: str) -> Settings {
+    let decoded: Option<Settings> = try {
+        .Some(std.json.decode<Settings>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    match decoded {
+        .Some(v) => v,
+        .None => Settings {}
+    }
+}
+
+pub fn settings_to_json(s: Settings) -> str {
+    std.json.encode_pretty(s)
+}
+
+/// Trim the token file's whitespace exactly as the Zig core does.
+pub fn trim_token(data: str) -> str {
+    std.text.trim_matches(data, " \r\n\t")
+}
+
+/// A token file is accepted when its trimmed content is at least 32 bytes.
+pub fn token_is_valid(data: str) -> bool {
+    trim_token(data).len() >= 32u64
+}
+
+/// Lowercase hex for the random token bytes (Zig `{x}` on `[32]u8`).
+pub fn token_hex(raw: [u8]) -> str {
+    let digits: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let out = std.bytes.Bytes.with_capacity(raw.len() * 2u64)
+    for i in 0..raw.len {
+        let b = raw[i]
+        out.push_byte(digits[(b >> 4u8).to_u64()])
+        out.push_byte(digits[(b & 15u8).to_u64()])
+    }
+    out.into_str() ?? ""
+}

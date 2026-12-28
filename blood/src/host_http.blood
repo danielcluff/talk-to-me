@@ -58,13 +58,13 @@ pub fn start_server(h: HostHandle, port: u16) -> bool
     let spawned = std.sys.Thread.spawn(move arg, th_opts, { move a => accept_loop(move a) })
     match move spawned {
         .Ok(th) => {
-            let hs = std.hot.box_take<HostShared>(h.box_id)
+            let hs = hs_take(h)
             match move hs.server_thread {
                 .Some(old) => { let _ = std.sys.Thread.join(move old) },
                 .None => {}
             }
             hs.server_thread = .Some(move th)
-            std.hot.box_put<HostShared>(h.box_id, move hs)
+            hs_put(h, move hs)
             true
         }
         .Err(err) => {

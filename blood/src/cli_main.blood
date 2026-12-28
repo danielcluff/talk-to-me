@@ -8,22 +8,48 @@ Usage: talktome [options] [TEXT | FILE.md | FILE.txt]
 
 Speak text or a Markdown, text or .env file. Without TEXT or FILE, reads stdin.
 
+Options:
+  -v, --voice NAME     voice (see `talktome voices`)
+  -s, --speed X        speaking speed, 0.25-4 (default from settings)
+  -p, --policy P       queue | interrupt | replace | drop_if_busy
+                       (default: interrupt for files/args, queue for stdin)
+      --app NAME       source app (default: cli)
+      --label TEXT     source label shown in the menu
+      --session ID     source session (used by --policy replace)
+      --text           treat input as plain text, not markdown
+      --file PATH      read exactly one file, never speak its path as text
+  -w, --wait           block until the job finishes
+
 Commands:
   speak [options] [TEXT]  for agents: say TEXT (or stdin) as a message.
-  serve [--port N]        run the server in the foreground
-  stop, pause, resume, toggle, next, previous, skip
-  status                  player state
-  jobs                    current, queued and recent jobs
-  history clear           forget saved history
-  voices                  voices of the active model
-  models [download|use|remove|cancel ID]
-  config [set KEY VALUE]
-  pair [approve|deny ID | forget ORIGIN]
-  install|uninstall TARGET
-  integrations [--json]
-  answer yes|no
-  report
-  hook claude|codex|opencode
+                       Queues behind what is playing (--interrupt to cut
+                       in); TEXT is never read as a file; `--` ends options
+  serve [--port N]     run the server in the foreground
+  stop                 stop speaking and clear the queue
+  pause | resume | toggle
+  next | previous      jump one sentence
+  skip                 skip to the next queued item
+  status               player state
+  jobs                 current, queued and recent jobs
+  history clear        forget the saved history (~/Library/Application Support/TalkToMe/history.json)
+  voices               voices of the active model
+  models               list models
+  models download ID   download a model (e.g. kokoro)
+  models use ID        make a model active
+  models remove ID     delete a model's files
+  config               show settings
+  config set KEY VALUE set a setting (voice, speed, model, ...)
+
+Agents:
+  install TARGET       chatgpt | claude | codex | opencode | herdr
+  uninstall TARGET
+  integrations [--json] what is installed
+  answer yes|no        answer "Want the full report?" after a briefing
+  report               read the full report behind the last briefing
+  pair                 browser extensions waiting for approval, and paired ones
+  pair approve|deny ID
+  pair forget ORIGIN   unpair an extension
+  hook claude|codex|opencode   (called by the agents' hooks)
   help
 """
 
@@ -42,6 +68,23 @@ fn out_line(s: str) needs { std.sys.Stdio } {
     b.push_byte(10u8)
     let x: [u8] = b.view_of()
     let _ok: bool = try { std.sys.Stdio.write_out(x)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn concat2(a: str, b: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(a.len + b.len)
+    out.push_str(a)
+    out.push_str(b)
+    out.into_str() ?? ""
+}
+
+fn pad_right(s: str, width: u64) -> str {
+    if s.len >= width { return s.clone() }
+    concat2(s, std.text.repeat(" ", width - s.len))
+}
+
+fn pad_left(s: str, width: u64) -> str {
+    if s.len >= width { return s.clone() }
+    concat2(std.text.repeat(" ", width - s.len), s)
 }
 
 fn cli_fail(msg: str) -> talk_host.ClientError {
@@ -122,7 +165,7 @@ fn cmd_jobs(mut c: talk_host.CliClient) needs { std.sys.Stdio, std.sys.Env, std.
         let j = list.jobs[i]
         let preview = talk_core.utf8_prefix(j.preview, 60u64)
         let dots = if j.preview.len > 60u64 { "…" } else { "" }
-        out_line("j_${j.id} ${j.state} ${j.app} ${j.chunks} sentences  ${preview}${dots}")
+        out_line("j_${pad_right("${j.id}", 5u64)} ${pad_right(j.state, 11u64)} ${pad_right(j.app, 10u64)} ${pad_left("${j.chunks}", 3u64)} sentences  ${preview}${dots}")
     }
 }
 
@@ -137,7 +180,7 @@ fn cmd_voices(mut c: talk_host.CliClient) needs { std.sys.Stdio, std.sys.Env, st
     for i in 0..list.voices.len() {
         let v = list.voices[i]
         let def = if v.default { "  (default)" } else { "" }
-        out_line("  ${v.name}  ${v.accent}  ${v.gender}${def}")
+        out_line("  ${pad_right(v.name, 14u64)} ${pad_right(v.accent, 3u64)} ${pad_right(v.gender, 7u64)}${def}")
     }
 }
 
@@ -158,8 +201,8 @@ fn cmd_models(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio,
             let star = if m.active { "*" } else { " " }
             let st = if m.installed { "installed" } else { "not installed" }
             let rec = if m.recommended { "  (recommended)" } else { "" }
-            let mb = m.size / 1_000_000u64
-            out_line("${star} ${m.id} ${st} ${mb} MB  ${m.description}${rec}")
+            let mb = std.text.fmt_f64_fixed(m.size.to_f64() / 1_000_000.0, 0u64)
+            out_line("${star} ${pad_right(m.id, 10u64)} ${pad_right(st, 14u64)} ${pad_left(mb, 6u64)} MB  ${m.description}${rec}")
         }
         return
     }
@@ -168,6 +211,7 @@ fn cmd_models(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio,
     let id = rest[1]
     if sub == "download" {
         let _ = talk_host.authorized_request(mut c, "POST", "/v1/models/${id}/download", .Some("{}"))?
+        let tty = std.sys.Stdio.is_tty(1i32)
         let last_pct: i64 = -1i64
         loop {
             std.sys.Clock.sleep(std.time.millis(500))
@@ -182,10 +226,17 @@ fn cmd_models(mut c: talk_host.CliClient, rest: Vec<str>) needs { std.sys.Stdio,
                 .Some(d) => {
                     let pct: i64 = if d.total > 0u64 { (d.done * 100u64 / d.total).to_i64() } else { 0i64 }
                     if pct != last_pct {
-                        if pct % 10i64 == 0i64 { out_line("${id}: ${pct}%") }
+                        if tty {
+                            let done_mb = std.text.fmt_f64_fixed(d.done.to_f64() / 1_000_000.0, 1u64)
+                            let total_mb = std.text.fmt_f64_fixed(d.total.to_f64() / 1_000_000.0, 1u64)
+                            out_text("\r${id}: ${done_mb} / ${total_mb} MB (${pct}%)")
+                        } else if pct % 10i64 == 0i64 {
+                            out_line("${id}: ${pct}%")
+                        }
                         last_pct = pct
                     }
                     if !d.active {
+                        if tty { out_text("\n") }
                         if d.error.len > 0u64 { fail cli_fail("download failed: ${d.error}") }
                         out_line("${id} installed and verified")
                         return
@@ -354,7 +405,7 @@ fn speak_cmd(mut c: talk_host.CliClient, args: Vec<str>, message: bool) needs { 
             i += 1u64
             match parse_policy(args[i]) {
                 .Some(v) => { policy_override = .Some(v) },
-                .None => fail cli_fail("unknown policy: ${args[i]}")
+                .None => fail cli_fail("invalid JSON body")
             }
         } else if a == "--app" && has_val {
             i += 1u64

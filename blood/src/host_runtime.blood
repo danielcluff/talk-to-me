@@ -128,67 +128,81 @@ pub fn HostHandle.new(move st: HostState) -> Option<HostHandle> {
 
 pub fn HostHandle.raw(h: HostHandle) -> u64 { h.box_id }
 
-pub fn HostHandle.take_brief_channel(h: HostHandle) -> Option<std.sync.Channel<u8>> {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
-    let ch = std.mem.replace(mut hs.brief_rx, .None)
+/// Short exclusive lease of the shared host record, safe to call from any thread.
+fn hs_take(h: HostHandle) -> HostShared {
+    loop {
+        match std.hot.try_box_take<HostShared>(h.box_id) {
+            .Some(v) => return v,
+            .None => {}
+        }
+    }
+}
+
+fn hs_put(h: HostHandle, move hs: HostShared) {
     std.hot.box_put<HostShared>(h.box_id, move hs)
+}
+
+pub fn HostHandle.take_brief_channel(h: HostHandle) -> Option<std.sync.Channel<u8>> {
+    let hs = hs_take(h)
+    let ch = std.mem.replace(mut hs.brief_rx, .None)
+    hs_put(h, move hs)
     ch
 }
 
 pub fn HostHandle.notify_brief(h: HostHandle) {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     let _ = hs.brief_tx.try_send(1u8)
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
 }
 
 pub fn HostHandle.take_wake_channel(h: HostHandle) -> Option<std.sync.Channel<u8>> {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     let ch = std.mem.replace(mut hs.wake_rx, .None)
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
     ch
 }
 
 pub fn HostHandle.take_download_thread(h: HostHandle) -> Option<std.sys.Thread<()>> {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     let th = std.mem.replace(mut hs.download_thread, .None)
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
     th
 }
 
 pub fn HostHandle.put_download_thread(h: HostHandle, move th: std.sys.Thread<()>) {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     match move hs.download_thread {
         .Some(old) => { let _ = std.sys.Thread.join(move old) },
         .None => {}
     }
     hs.download_thread = .Some(move th)
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
 }
 
 pub fn HostHandle.notify_engine(h: HostHandle) {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     let _ = hs.wake_tx.try_send(1u8)
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
 }
 
 pub fn HostHandle.state_shared(h: HostHandle) -> std.sync.Shared<std.sync.Mutex<HostState>> {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     let state = hs.state.share()
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
     state
 }
 
 pub fn HostHandle.audio_shared(h: HostHandle) -> std.sync.Shared<std.sync.Mutex<AudioResource>> {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     let audio = hs.audio.share()
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
     audio
 }
 
 pub fn HostHandle.asr_shared(h: HostHandle) -> std.sync.Shared<std.sync.Mutex<AsrResource>> {
-    let hs = std.hot.box_take<HostShared>(h.box_id)
+    let hs = hs_take(h)
     let asr = hs.asr.share()
-    std.hot.box_put<HostShared>(h.box_id, move hs)
+    hs_put(h, move hs)
     asr
 }
 

@@ -1,0 +1,102 @@
+namespace talktome
+
+test "Settings align controls at wide and minimum widths, independent of the player status" {
+    let state = State { host: talk_host.HostHandle { box_id: 0u64 }, page: .General }
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.open<Msg>(512u64, 1040.0, 720.0)
+    scene.prefer(.Instant)
+    let root = ui.key("root")
+    let main = root.child("main").child("content")
+    let general = root.child("sidebar").child("navigation").child("nav_general")
+    let reading = main.child("reading")
+    let controls: [ui.Id] = [
+        reading.child("code_blocks").child("code_seg"),
+        reading.child("tables").child("table_seg"),
+        reading.child("end_notice").child("overlay").child("track"),
+        reading.child("end_minutes").child("inc"),
+        main.child("speed").child("speed_row").child("control").child("speed_val"),
+    ]
+    let widths: [f32] = [1040.0, 860.0]
+    for i in 0..widths.len {
+        let width = widths[i]
+        scene.input_with(mut state, .Resize { width, height: 720.0 }, draw, on)
+        let _ = scene.step_with(state, mut sh, text, draw)
+        for j in 0..controls.len() {
+            let .Some(node) = scene.slab.shown.find(controls[j]) else { assert false; return }
+            let r = scene.slab.shown.presented[node]
+            assert r.w > 0.0 && std.f32.abs(r.x + r.w - (width - 40.0)) < 0.5
+        }
+        let .Some(before) = scene.slab.shown.find(general) else { assert false; return }
+        let y = scene.slab.shown.presented[before].y
+        state.player.model = "kokoro"
+        state.player.model_state = "loaded"
+        scene.invalidate()
+        let _ = scene.step_with(state, mut sh, text, draw)
+        let .Some(after) = scene.slab.shown.find(general) else { assert false; return }
+        assert scene.slab.shown.presented[after].y == y
+    }
+}
+
+test "All settings destinations are reachable and their content renders" {
+    let state = State {
+        host: talk_host.HostHandle { box_id: 0u64 },
+        page: .General,
+        models: [ModelInfo { installed: true, name: "Kokoro", active: true }],
+        voices: [VoiceInfo { name: "af_heart", accent: "US", gender: "female", default: true }],
+        source_details: .Some(1u64),
+        model_details: .Some(0u64),
+        about_details: true,
+    }
+    let scene = ui.Scene.open<Msg>(1024u64, 860.0, 560.0)
+    scene.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let root = ui.key("root")
+    let pages: [Page] = [.General, .Models, .Voices, .Sources, .Briefing, .Dictionary, .History, .Shortcuts, .Permissions, .About]
+    for i in 0..pages.len() {
+        let page = pages[i]
+        let id = root.child("sidebar").child("navigation").child(page_key(page)).child("action")
+        scene.input_with(mut state, .Activate { id }, draw, on)
+        let _ = scene.step_with(state, mut sh, text, draw)
+        assert page_title(state.page) == page_title(page)
+        let .Some(sem) = scene.a11y.node(id) else { assert false; return }
+        assert (sem.flags & ui.SELECTED) != 0u8
+        let content = root.child("main").child("content")
+        let title = if page is .History { content.child("top").child("title") } else { content.child("title") }
+        assert scene.slab.shown.find(title) is .Some
+    }
+}
+
+test "Settings opens the floating Quick Panel, with idle transport disabled and reading available" {
+    let state = State { host: talk_host.HostHandle { box_id: 0u64 }, page: .General }
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.open<Msg>(512u64, 1040.0, 720.0)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let quick = ui.key("root").child("sidebar").child("side_quick").child("action")
+    scene.input_with(mut state, .Activate { id: quick }, draw, on)
+    assert state.panel_visible && !state.menu_requested
+
+    let panel = ui.Scene.open<Msg>(256u64, 380.0, 400.0)
+    panel.prefer(.Instant)
+    let _ = panel.step_with(state, mut sh, text, draw_panel)
+    let root = ui.key("panel_root")
+    let toggle = root.child("panel_player").child("transport").child("toggle")
+    let selection = root.child("panel_read").child("r1").child("selection")
+    let .Some(idle) = panel.a11y.node(toggle) else { assert false; return }
+    assert (idle.flags & ui.DISABLED) != 0u8
+    let .Some(action) = panel.a11y.node(selection) else { assert false; return }
+    assert (action.flags & ui.DISABLED) == 0u8
+    let .Some(footer) = panel.slab.shown.find(root.child("panel_footer")) else { assert false; return }
+    assert panel.slab.shown.presented[footer].bottom() <= 400.0
+
+    state.player.state = "paused"
+    panel.invalidate()
+    let _ = panel.step_with(state, mut sh, text, draw_panel)
+    assert panel.a11y.speak(toggle).contains("Resume")
+    panel.input_with(mut state, .Activate { id: toggle }, draw_panel, on)
+    assert state.pending is .Some(.Toggle)
+}

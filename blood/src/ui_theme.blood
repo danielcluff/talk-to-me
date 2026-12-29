@@ -111,8 +111,9 @@ priv fn restyle<Msg>(mut v: ui.View<Msg>, start: u64, id: ui.Id, skin: |ui.Style
 pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ui.kit.ButtonStyle, move msg: Msg) {
     let start = v.node_count()
     let id = v.scope_id().child(key)
-    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { radius: CONTROL_RADIUS, ..spec }, .Dark, move msg)
-    match spec.kind {
+    let kind = if spec.disabled { ui.kit.ButtonKind.Secondary } else { spec.kind }
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, radius: CONTROL_RADIUS, ..spec }, .Dark, move msg)
+    match kind {
         .Secondary => restyle(mut v, start, id, control_chrome)
         .Ghost => restyle(mut v, start, id, |old| ui.Style {
             hover_bg: .Some(ui.Color.from_rgb(CONTROL_HOVER, 1.0))
@@ -123,16 +124,49 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ui.kit.Butto
     }
 }
 
+/// Keep navigation distinct from commands. The full row owns input and focus.
+pub fn destination<Msg>(mut v: ui.View<Msg>, key: str, label: str, symbol: str, selected: bool, move msg: Msg) {
+    let t = palette()
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(32.0) }, { mut v =>
+        let st = v.style(ui.Style {
+            pad: ui.Insets { left: 34.0, top: 6.0, right: 8.0, bottom: 6.0 }
+            font: ui.Font.sized(13.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+            color: .Some(t.text)
+            radius: CONTROL_RADIUS
+            bg: .Some(if selected { t.accent.with_alpha(0.22) } else { ui.Color.clear() })
+            hover_bg: .Some(if selected { t.accent.with_alpha(0.30) } else { ui.Color.from_rgb(CONTROL_HOVER, 1.0) })
+            pressed_bg: .Some(t.accent.with_alpha(0.36))
+            focus_for: v.scope_id().child("action")
+        })
+        v.button_box("action", label, .Fill, .Fill, st, move msg)
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0) })
+        v.row("symbol", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }, { mut v =>
+            v.decorative()
+            v.system_symbol("icon", symbol, 16.0, 13.0, ui.FACE_MEDIUM, .Color { color: if selected { accent_ink() } else { t.muted } })
+        })
+    })
+}
+
 pub fn field<Msg>(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, send: |move ui.FieldChange| -> Msg) {
+    field_with_padding(mut v, key, label, f, 10.0, send)
+}
+
+pub fn search_field<Msg>(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, send: |move ui.FieldChange| -> Msg) {
+    field_with_padding(mut v, key, label, f, 32.0, send)
+}
+
+priv fn field_with_padding<Msg>(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, inset: f32, send: |move ui.FieldChange| -> Msg) {
     let t = palette()
     let style = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 6.0)
+        pad: ui.Insets.xy(inset, 6.0)
         radius: CONTROL_RADIUS
         focus_for: v.scope_id().child(key)
         bg: .Some(t.bg)
-        color: .Some(t.text)
+        color: .Some(if f.value.len() == 0u64 { t.muted } else { t.text })
         border_w: CONTROL_LINE
-        border: .Some(ui.Color.from_rgb(CONTROL_EDGE, 1.0))
+        border: .Some(ui.Color.from_rgb(0x57575fu32, 1.0))
+        hover_border: .Some(t.subtle)
     })
     v.text_field(key, label, f, .{ style }, |move c| send(move c))
 }
@@ -144,10 +178,43 @@ pub fn select<Msg>(mut v: ui.View<Msg>, key: str, placeholder: str, options: [st
     restyle(mut v, start, id, control_chrome)
 }
 
+/// The kit normally uses the selected option as its trigger. Sorting needs
+/// a "Sort by" prefix on the trigger and a check only in the options. Keep
+/// the original action, keyboard routing, selected mark and expanded state.
+pub fn sort_select<Msg>(mut v: ui.View<Msg>, key: str, values: [str], choice: u64, open: bool, move toggle: Msg, pick: |u64| -> Msg) {
+    let options: Vec<str> = []
+    for i in 0..values.len() {
+        let label = values[i]
+        options.push(if choice == i { "✓  ${label}" } else { "    ${label}" })
+    }
+    let start = v.node_count()
+    let trigger = v.scope_id().child(key).child("trigger").child("action")
+    select(mut v, key, "Sort", options.view_of(), .Some(choice), open, move toggle, pick)
+    if choice >= values.len() { return }
+    let title = "Sort by ${values[choice]}"
+    for i in start..v.node_count() {
+        if v.decl.id[i] == trigger {
+            v.decl.text_at[i] = v.decl.bytes.len().to_u32()
+            v.decl.text_len[i] = title.len().to_u32()
+            std.buf.push_str(mut v.decl.bytes.items, title)
+            break
+        }
+    }
+}
+
 pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, move msg: Msg) {
     let start = v.node_count()
     let track = v.scope_id().child(key).child("overlay").child("track")
     ui.kit.switch_compact(mut v, key, label, checked, move msg, .Dark)
+    // The enclosing card already supplies the 16 pt inset on both sides.
+    restyle(mut v, start, v.scope_id().child(key).child("action"), |old| ui.Style {
+        pad: ui.Insets { left: 0.0, top: 12.0, right: 48.0, bottom: 12.0 }
+        ..old
+    })
+    restyle(mut v, start, v.scope_id().child(key).child("overlay"), |old| ui.Style {
+        pad: ui.Insets.zero()
+        ..old
+    })
     restyle(mut v, start, track, |old| ui.Style {
         bg: .Some(ui.Color.from_rgb(CONTROL_EDGE, 1.0))
         border_w: CONTROL_LINE

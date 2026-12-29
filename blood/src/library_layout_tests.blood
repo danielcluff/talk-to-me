@@ -35,6 +35,9 @@ test "Library selection opens book detail and keeps playback available" {
         scene.input_with(mut state, .Up { x: sort_x, y: sort_y }, draw, on)
         let _ = scene.step_with(state, mut sh, text, draw)
         assert state.library_sort_open
+        assert scene.a11y.speak(trigger).contains("Sort by Last Played")
+        let .Some(chosen) = scene.a11y.node(picker.child("menu").index(0u64).child("item")) else { assert false; return }
+        assert (chosen.flags & ui.SELECTED) != 0u8
         let .Some(row_after) = scene.slab.shown.find(row_id) else { assert false; return }
         assert scene.slab.shown.presented[row_after].y == rect.y
         let .Some(option) = scene.slab.shown.find(picker.child("menu").index(2u64).child("item")) else { assert false; return }
@@ -79,7 +82,7 @@ test "Library selection opens book detail and keeps playback available" {
         assert (scene.slab.shown.find(row_id) is .Some) == (i == 0u64)
         scene.input_with(mut state, .Key { key: .Char { ch: 102u32 }, mods: ui.Mods { cmd: true } }, draw, on)
         let _ = scene.step_with(state, mut sh, text, draw)
-        assert scene.focused() == browser.child("query")
+        assert scene.focused() == library_query_id()
     }
 }
 
@@ -160,4 +163,106 @@ test "Now Playing titles hold at each end and move without pointer input" {
     let _ = scene.step_with(state, mut sh, text, draw)
     assert scene.slab.shown.find(library_marquee_id()) is .None
     assert scene.slab.shown.find(slot.child("playing_title")) is .Some
+}
+
+test "Library responds to live resize across the compact breakpoint without losing selection or query" {
+    let state = State {
+        host: talk_host.HostHandle { box_id: 0u64 },
+        library: [LibraryItemView {
+            id: "b1", title: "A Book", total_chunks: 4u64,
+            sections: [LibrarySectionView { title: "Chapter One", chunks: 4u64 }],
+        }],
+    }
+    state.library_search.set("book")
+    let scene = ui.Scene.open<Msg>(256u64, 1040.0, 720.0)
+    scene.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let browser = library_browser_id()
+    let detail = ui.key("library_root").child("workspace").child("panes").child("detail")
+    let book = detail.child("book_b1")
+    let widths: [f32] = [1040.0, 912.0, 911.0, 860.0, 912.0, 1040.0]
+    for step in 0..2u64 {
+        let selected = step == 1u64
+        if selected { state.library_open_id = "b1"; scene.invalidate() }
+        for i in 0..widths.len {
+            let width = widths[i]
+            scene.input_with(mut state, ui.Input.Resize { width, height: 720.0 }, draw, on)
+            let _ = scene.step_with(state, mut sh, text, draw)
+            let compact = width < 912.0
+            assert (scene.slab.shown.find(browser) is .Some) == (!selected || !compact)
+            assert (scene.slab.shown.find(detail) is .Some) == (selected || !compact)
+            assert (scene.slab.shown.find(book.child("library_back")) is .Some) == (selected && compact)
+            let edge = if selected { book.child("book_hero").child("book_heading").child("favorite").child("action") }
+                else { library_query_id() }
+            let .Some(slot) = scene.slab.shown.find(edge) else { assert false; return }
+            let r = scene.slab.shown.presented[slot]
+            assert r.w > 0.0 && r.x + r.w <= width
+            assert state.library_search.value == "book"
+            assert (state.library_open_id == "b1") == selected
+        }
+    }
+}
+
+test "Library search and clear remain interactive under the icons and scoped results respect favorites" {
+    let state = State {
+        host: talk_host.HostHandle { box_id: 0u64 },
+        library_browse: .Favorites,
+        library_open_id: "a",
+        library: [
+            LibraryItemView { id: "a", title: "Audio", favorite: true },
+            LibraryItemView { id: "b", title: "Other" },
+        ],
+    }
+    let scene = ui.Scene.open<Msg>(512u64, 1040.0, 720.0)
+    scene.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let browser = library_browser_id()
+    let overview = ui.key("library_root").child("workspace").child("panes").child("detail").child("overview")
+    let .Some(query) = scene.slab.shown.find(library_query_id()) else { assert false; return }
+    let r = scene.slab.shown.presented[query]
+    let x = r.x + 46.0
+    let y = r.y + r.h * 0.5
+    scene.input_with(mut state, .Down { x, y }, draw, on)
+    scene.input_with(mut state, .Up { x, y }, draw, on)
+    assert scene.focused() == library_query_id()
+    scene.input_with(mut state, .Key { key: .Char { ch: 122u32 } }, draw, on)
+    let _ = scene.step_with(state, mut sh, text, draw)
+    assert state.library_search.value == "z"
+    assert state.library_open_id == ""
+    assert scene.slab.shown.find(overview.child("scope_empty")) is .Some
+    assert scene.slab.shown.find(overview.child("recent_additions")) is .None
+    let clear = browser.child("search").child("icons").child("clear").child("action")
+    let .Some(slot) = scene.slab.shown.find(clear) else { assert false; return }
+    let button = scene.slab.shown.presented[slot]
+    let cx = button.x + button.w * 0.5
+    scene.input_with(mut state, .Down { x: cx, y }, draw, on)
+    scene.input_with(mut state, .Up { x: cx, y }, draw, on)
+    let _ = scene.step_with(state, mut sh, text, draw)
+    assert state.library_search.value == ""
+    assert scene.focused() == library_query_id()
+    assert scene.slab.shown.find(overview.child("matches").child("continue_a")) is .Some
+    assert scene.slab.shown.find(overview.child("matches").child("continue_b")) is .None
+
+    state.drop_active = true
+    scene.invalidate()
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let .Some(dropped) = scene.slab.shown.find(library_query_id()) else { assert false; return }
+    assert scene.slab.shown.presented[dropped].y == r.y
+    let overlay = ui.key("library_root").child("workspace").child("drop_slot").child("drop_banner")
+    let .Some(banner) = scene.slab.shown.find(overlay) else { assert false; return }
+    let drop = scene.slab.shown.presented[banner]
+    assert drop.h >= 36.0
+    assert drop.x == r.x && drop.y >= 10.0 && drop.y + drop.h < r.y
+}
+
+test "Listening to the last sentence is distinct from finishing" {
+    let item = LibraryItemView { progress_chunks: 8u64, total_chunks: 8u64 }
+    assert library_position_label(item) == "Last sentence"
+    assert library_in_progress(item)
+    item.finished = true
+    assert library_position_label(item) == "Finished"
+    assert !library_in_progress(item)
 }

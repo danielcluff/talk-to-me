@@ -2546,8 +2546,10 @@ fn library_seek_glyph(mut v: ui.View<Msg>, forward: bool, ink: ui.Color) {
 
 fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, size: f32, primary: bool, enabled: bool, move msg: Msg) {
     let t = talktome.theme.palette()
-    let bg = if primary { t.accent } else { ui.Color.clear() }
-    let ink = if primary { ui.Color.from_rgb(0xffffffu32, 1.0) }
+    let outlined = primary && !enabled
+    let bg = if primary && enabled { t.accent } else { ui.Color.clear() }
+    let ink = if outlined { t.muted }
+        else if primary { ui.Color.from_rgb(0xffffffu32, 1.0) }
         else if symbol == "star.fill" { talktome.theme.accent_ink() } else { t.text }
     let is_seek = symbol == "gobackward.15" || symbol == "goforward.15"
     let glyph_size: f32 = if is_seek { 36.0 } else if symbol == "play.fill" { 22.0 } else { 20.0 }
@@ -2559,7 +2561,8 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
             bg: .Some(bg)
             hover_bg: .Some(if primary { ui.Color.over_srgb(bg, ui.Color.from_rgb(0x000000u32, 1.0), 0.12) } else { t.border })
             pressed_bg: .Some(if primary { ui.Color.over_srgb(bg, ui.Color.from_rgb(0x000000u32, 1.0), 0.22) } else { t.accent.with_alpha(0.26) })
-            opacity: if enabled { 1.0 } else { 0.42 }
+            border_w: if outlined { 1.5 } else { 0.0 }
+            border: if outlined { .Some(t.subtle) } else { .None }
             focus_for: v.scope_id().child("action")
         })
         if enabled {
@@ -2574,7 +2577,7 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
         }
         let inset = (size - glyph_size) * 0.5
         let overlay = v.style(ui.Style { pad: ui.Insets.all(inset) })
-        let glyph_ink = if enabled { ink } else { ink.with_alpha(0.56) }
+        let glyph_ink = if enabled || outlined { ink } else { ink.with_alpha(0.56) }
         v.col("glyph", ui.Box { w: .Fill, h: .Fill, style: overlay }, { mut v =>
             v.decorative()
             if is_seek {
@@ -2627,7 +2630,7 @@ fn library_transport(s: State, width: f32, mut v: ui.View<Msg>) {
     let summary = state_summary(s)
     let state = if s.player.seeking { "Seeking…" }
         else if active { if s.player.state == "paused" { "Paused" } else { "Now Playing" } }
-        else if summary == "Idle" { "Nothing playing" } else { summary }
+        else if summary == "Idle" { "" } else { summary }
     let title = match current {
         .Some(i) => s.library[i].title.clone(),
         .None => if !active { "" }

@@ -1,0 +1,76 @@
+/// Shared colors for the desktop window and quick panel.
+namespace talktome.theme
+
+const BACKGROUND: u32 = 0x10141du32
+const SURFACE: u32 = 0x171e2bu32
+const BORDER: u32 = 0x273246u32
+const TEXT: u32 = 0xf3f6fcu32
+const MUTED: u32 = 0xaab6c9u32
+const SUBTLE: u32 = 0x74839bu32
+const BLUE: u32 = 0x2664d8u32
+const BLUE_INK: u32 = 0x81aaffu32
+
+pub fn palette() -> ui.Theme {
+    ui.Theme {
+        bg: ui.Color.from_rgb(BACKGROUND, 1.0)
+        surface: ui.Color.from_rgb(SURFACE, 1.0)
+        border: ui.Color.from_rgb(BORDER, 1.0)
+        text: ui.Color.from_rgb(TEXT, 1.0)
+        muted: ui.Color.from_rgb(MUTED, 1.0)
+        subtle: ui.Color.from_rgb(SUBTLE, 1.0)
+        accent: ui.Color.from_rgb(BLUE, 1.0)
+    }
+}
+
+pub fn accent_ink() -> ui.Color { ui.Color.from_rgb(BLUE_INK, 1.0) }
+
+priv fn resolve_color(value: Option<ui.Color>, kit: ui.Theme, colors: ui.Theme) -> Option<ui.Color> {
+    let .Some(c) = value else { return .None }
+    let opaque = c.with_alpha(1.0)
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let black = ui.Color.from_rgb(0x000000u32, 1.0)
+    let mapped = if opaque == kit.bg { colors.bg }
+        else if opaque == kit.surface { colors.surface }
+        else if opaque == kit.border { colors.border }
+        else if opaque == kit.text { colors.text }
+        else if opaque == kit.muted { colors.muted }
+        else if opaque == kit.subtle { colors.subtle }
+        else if opaque == kit.accent { colors.accent }
+        // The pinned kit derives its button interaction fills from these two blends.
+        else if opaque == ui.Color.over_srgb(kit.accent, white, 0.07) || opaque == ui.Color.over_srgb(kit.accent, black, 0.07) {
+            ui.Color.over_srgb(colors.accent, black, 0.07)
+        } else if opaque == ui.Color.over_srgb(kit.accent, white, 0.14) || opaque == ui.Color.over_srgb(kit.accent, black, 0.14) {
+            ui.Color.over_srgb(colors.accent, black, 0.14)
+        } else if opaque == ui.Color.from_rgb(0xf87171u32, 1.0) { accent_ink() }
+        else { return value }
+    .Some(mapped.with_alpha(c.a))
+}
+
+/// The pinned Blood kit accepts a dark/light token. Resolve its declared colors
+/// to our palette while keeping the kit's controls, layout, and event routing.
+pub fn apply<Msg>(mut v: ui.View<Msg>) {
+    let kit = ui.Theme.dark()
+    let colors = palette()
+    let count = v.decl.styles.len()
+    let slots = Vec.with_capacity<u32>(count)
+    for i in 0..count {
+        let old = v.decl.styles[i]
+        let next = ui.Style {
+            bg: resolve_color(old.bg, kit, colors)
+            hover_bg: resolve_color(old.hover_bg, kit, colors)
+            pressed_bg: resolve_color(old.pressed_bg, kit, colors)
+            border: resolve_color(old.border, kit, colors)
+            hover_border: resolve_color(old.hover_border, kit, colors)
+            pressed_border: resolve_color(old.pressed_border, kit, colors)
+            color: resolve_color(old.color, kit, colors)
+            hover_color: resolve_color(old.hover_color, kit, colors)
+            pressed_color: resolve_color(old.pressed_color, kit, colors)
+            ..old
+        }
+        let slot = if next == old { i.to_u32() } else { v.decl.intern_style(ui.engine.NO_SLOT, next) }
+        slots.push(slot)
+    }
+    for i in 0..v.decl.len() {
+        v.decl.style[i] = slots[v.decl.style[i].to_u64()]
+    }
+}

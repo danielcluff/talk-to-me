@@ -19,7 +19,7 @@ test "Library selection opens book detail and keeps playback available" {
         let sh = ui.FakeShell {}
         let text = ui.OutlineText {}
         let _ = scene.step_with(state, mut sh, text, draw)
-        assert scene.slab.shown.find(root.child("sidebar").child("toggle")) is .Some
+        assert scene.slab.shown.find(root.child("sidebar").child("sidebar_content").child("transport").child("toggle").child("action")) is .Some
         assert (scene.slab.shown.find(detail.child("overview")) is .Some) == (i == 0u64)
         let row_id = browser.child("results").child("book_b1")
         let .Some(row) = scene.slab.shown.find(row_id) else { assert false; return }
@@ -33,7 +33,7 @@ test "Library selection opens book detail and keeps playback available" {
         assert state.pending is .None
         let _ = scene.step_with(state, mut sh, text, draw)
         assert scene.slab.shown.find(detail.child("book_b1").child("toc")) is .Some
-        assert scene.slab.shown.find(root.child("sidebar").child("toggle")) is .Some
+        assert scene.slab.shown.find(root.child("sidebar").child("sidebar_content").child("transport").child("toggle").child("action")) is .Some
         assert (scene.slab.shown.find(row_id) is .Some) == (i == 0u64)
         scene.input_with(mut state, .Key { key: .Char { ch: 102u32 }, mods: ui.Mods { cmd: true } }, draw, on)
         let _ = scene.step_with(state, mut sh, text, draw)

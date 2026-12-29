@@ -462,6 +462,7 @@ priv enum Action {
     Stop
     Skip
     Next
+    Previous
     ReadClipboard
     OpenFile
     ImportBook
@@ -542,6 +543,7 @@ priv enum Msg {
     Stop
     Skip
     Next
+    Previous
     ReadClipboard
     OpenFile
     ImportBook
@@ -1585,6 +1587,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .Stop => { let _ = api(s.host, "POST", "/v1/player/stop", ""); refresh_player(mut s, mut buf) }
         .Skip => { let _ = api(s.host, "POST", "/v1/player/skip", ""); refresh_player(mut s, mut buf) }
         .Next => { let _ = api(s.host, "POST", "/v1/player/next", ""); refresh_player(mut s, mut buf) }
+        .Previous => { let _ = api(s.host, "POST", "/v1/player/previous", ""); refresh_player(mut s, mut buf) }
         .ReadClipboard => {
             if sh.clipboard_read() is .Some(txt) {
                 if txt.len() > 0u64 {
@@ -2276,7 +2279,8 @@ fn build_status_menu(s: State) -> str {
 
     items.push(StatusMenuItem { separator: true })
     items.push(StatusMenuItem { label: "Open Library", action: "library" })
-    items.push(StatusMenuItem { label: "Settings…", action: "settings" })
+    items.push(StatusMenuItem { label: "Open Playback", action: "playback" })
+    items.push(StatusMenuItem { label: "Settings", action: "settings" })
     items.push(StatusMenuItem { label: "Quit Talk to Me", action: "quit" })
     std.json.encode(StatusMenuModel { items: items })
 }
@@ -2307,7 +2311,7 @@ fn card(theme: ui.tokens.Theme, mut v: ui.View<Msg>, key: str, body: |mut ui.Vie
 }
 
 fn page_home(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let big_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_MEDIUM), color: .Some(t.text) })
@@ -2460,7 +2464,7 @@ fn library_find_index(s: State, id: str) -> Option<u64> {
 }
 
 fn drop_banner(mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let box_st = v.style(ui.Style {
         bg: .Some(t.accent.with_alpha(0.16))
         border_w: 1.0
@@ -2479,7 +2483,7 @@ fn drop_banner(mut v: ui.View<Msg>) {
 
 fn import_feedback(s: State, mut v: ui.View<Msg>) {
     if s.import_result.len() == 0u64 { return }
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
     let body_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     card(.Dark, mut v, "import_feedback", |mut v| {
@@ -2500,13 +2504,48 @@ fn import_feedback(s: State, mut v: ui.View<Msg>) {
 
 fn library_notice_line(s: State, mut v: ui.View<Msg>) {
     if s.notice.len() == 0u64 { return }
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
     v.text("library_notice", s.notice, st)
 }
 
+fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, size: f32, primary: bool, enabled: bool, move msg: Msg) {
+    let t = talktome.theme.palette()
+    let bg = if primary { t.accent } else { ui.Color.clear() }
+    let ink = if primary { ui.Color.from_rgb(0xffffffu32, 1.0) }
+        else if symbol == "star.fill" { talktome.theme.accent_ink() } else { t.text }
+    v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size) }, { mut v =>
+        let st = v.style(ui.Style {
+            corners: .Capsule
+            font: ui.Font.sized(0.0, 0u8)
+            pad: ui.Insets.zero()
+            bg: .Some(bg)
+            hover_bg: .Some(if primary { ui.Color.over_srgb(bg, ui.Color.from_rgb(0x000000u32, 1.0), 0.12) } else { t.border })
+            pressed_bg: .Some(if primary { ui.Color.over_srgb(bg, ui.Color.from_rgb(0x000000u32, 1.0), 0.22) } else { t.accent.with_alpha(0.26) })
+            opacity: if enabled { 1.0 } else { 0.42 }
+            focus_for: v.scope_id().child("action")
+        })
+        if enabled {
+            v.button_box("action", label, .Fill, .Fill, st, move msg)
+            if symbol == "star" || symbol == "star.fill" {
+                v.describe(if symbol == "star.fill" { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        } else {
+            let _ = move msg
+            v.rect("action", ui.Box { w: .Fill, h: .Fill, style: st })
+            v.describe(ui.DISABLED, label)
+        }
+        let inset = (size - 20.0) * 0.5
+        let overlay = v.style(ui.Style { pad: ui.Insets.all(inset), opacity: if enabled { 1.0 } else { 0.42 } })
+        v.col("glyph", ui.Box { w: .Fill, h: .Fill, style: overlay }, { mut v =>
+            v.decorative()
+            v.system_symbol("symbol", symbol, 20.0, 16.0, ui.FACE_SEMIBOLD, .Color { color: ink })
+        })
+    })
+}
+
 fn library_transport(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let active = player_active(s)
@@ -2532,15 +2571,18 @@ fn library_transport(s: State, mut v: ui.View<Msg>) {
     }
     let label = if active { if s.player.state == "paused" { "Resume" } else { "Pause" } } else { "Play" }
     let toggle = if !active && selection is .Some(i) { Msg.LibraryContinue(i) } else { Msg.Toggle }
-    ui.kit.button(mut v, "toggle", label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, fill: true, disabled: !active && selection is .None }, .Dark, toggle)
-    let controls = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true, disabled: !active }
-    ui.kit.button(mut v, "next", "Next Sentence", controls, .Dark, Msg.Next)
-    ui.kit.button(mut v, "skip", "Skip Item", controls, .Dark, Msg.Skip)
-    ui.kit.button(mut v, "stop", "Stop", controls, .Dark, Msg.Stop)
+    let play_icon = if active && s.player.state != "paused" { "pause.fill" } else { "play.fill" }
+    v.row("transport", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, { mut v =>
+        v.space()
+        library_icon_button(mut v, "previous", "Replay or go back a sentence", "gobackward", 34.0, false, active, Msg.Previous)
+        library_icon_button(mut v, "toggle", label, play_icon, 44.0, true, active || selection is .Some, toggle)
+        library_icon_button(mut v, "next", "Next sentence", "goforward", 34.0, false, active, Msg.Next)
+        v.space()
+    })
 }
 
 fn library_book_row(s: State, mut v: ui.View<Msg>, i: u64, item: LibraryItemView) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let key = "book_${item.id}"
     let selected = s.library_open_id == item.id
     let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -2613,11 +2655,11 @@ fn library_browse_title(browse: LibraryBrowse) -> str {
 }
 
 fn library_browse_toolbar(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     v.row("library_top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
         v.text_box("title", library_browse_title(s.library_browse), .Fill, .Hug, title_st)
-        ui.kit.button(mut v, "add_to_library", "Add to Library…", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.ImportBook)
+        library_icon_button(mut v, "add_to_library", "Add to Library", "plus", 36.0, true, true, Msg.ImportBook)
     })
     if s.library.len() == 0u64 { return }
     ui.kit.field(mut v, "query", "Search title or author", s.library_search, .Dark, |move c| Msg.LibrarySearchEdit(move c))
@@ -2630,7 +2672,7 @@ fn library_browse_toolbar(s: State, mut v: ui.View<Msg>) {
 }
 
 fn page_library_list(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let query = std.text.lower(s.library_search.value.trim())
     let filtered = s.library_filter != 0u64 || query.len() > 0u64
@@ -2664,7 +2706,7 @@ fn page_library_list(s: State, mut v: ui.View<Msg>) {
 }
 
 fn library_overview(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
@@ -2704,7 +2746,7 @@ fn library_overview(s: State, mut v: ui.View<Msg>) {
 }
 
 fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let name_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -2714,7 +2756,8 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View
         ui.kit.button(mut v, "library_back", "‹ Browse", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryBack)
         v.space()
         let label = if item.favorite { "Remove Favorite" } else { "Add Favorite" }
-        ui.kit.button(mut v, "favorite", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryFavorite(index, !item.favorite))
+        let symbol = if item.favorite { "star.fill" } else { "star" }
+        library_icon_button(mut v, "favorite", label, symbol, 36.0, false, true, Msg.LibraryFavorite(index, !item.favorite))
     })
 
     let active = library_item_active(s, item)
@@ -2795,7 +2838,7 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View
 }
 
 fn page_general(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -2875,7 +2918,7 @@ fn model_group_detail(kind: str) -> str {
 }
 
 fn page_models(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -2993,7 +3036,7 @@ fn page_models(s: State, mut v: ui.View<Msg>) {
     if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
 }
 fn page_voices(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -3086,7 +3129,7 @@ fn listening_choice_index(s: State, recognizer: str) -> u64 {
 }
 
 fn page_briefing(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -3182,7 +3225,7 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
     if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
 }
 fn page_dictionary(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -3228,7 +3271,7 @@ fn sentence_count(chunks: u64) -> str {
 }
 
 fn page_history(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let name_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(t.text) })
@@ -3314,7 +3357,7 @@ fn source_controls(s: State, mut v: ui.View<Msg>, index: u64, muted_st: ui.Style
 }
 
 fn page_sources(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -3402,7 +3445,7 @@ fn page_sources(s: State, mut v: ui.View<Msg>) {
 }
 
 fn page_permissions(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let row_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.5, ui.FACE_MEDIUM) })
@@ -3454,7 +3497,7 @@ fn page_permissions(s: State, mut v: ui.View<Msg>) {
 }
 
 fn page_shortcuts(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -3503,7 +3546,7 @@ fn page_shortcuts(s: State, mut v: ui.View<Msg>) {
     if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
 }
 fn page_about(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted) })
     let body_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
@@ -3522,7 +3565,7 @@ fn page_about(s: State, mut v: ui.View<Msg>) {
 }
 
 fn draw_panel(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
     let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let big_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_MEDIUM), color: .Some(t.text) })
@@ -3579,12 +3622,13 @@ fn draw_panel(s: State, mut v: ui.View<Msg>) {
             })
         })
         v.row("panel_footer", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
-            ui.kit.button(mut v, "panel_settings", "Settings…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.OpenSettings)
+            ui.kit.button(mut v, "panel_settings", "Settings", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.OpenSettings)
             v.space()
             ui.kit.button(mut v, "panel_quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.Quit)
         })
         if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
     })
+    talktome.theme.apply(mut v)
 }
 
 fn position_quick_panel(mut sh: ui.Window, w: f32, h: f32) needs { ui.WindowHost } {
@@ -3604,7 +3648,7 @@ fn position_quick_panel(mut sh: ui.Window, w: f32, h: f32) needs { ui.WindowHost
 }
 
 fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let mute_st_style = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
     if s.pending_pair_id is .Some(pid) {
         card(.Dark, mut v, "pair_prompt", |mut v| {
@@ -3622,32 +3666,32 @@ fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
 }
 
 fn draw_library_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(14.0, 20.0) })
+    let t = talktome.theme.palette()
+    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 16.0, top: 32.0, right: 16.0, bottom: 18.0 } })
     let brand_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    v.scroll("sidebar", ui.Box { w: .Fixed(width), h: .Fill, gap: 8.0, style: side_st }, { mut v =>
+    v.col("sidebar", ui.Box { w: .Fixed(width), h: .Fill, gap: 12.0, style: side_st }, { mut v =>
         v.text_box("brand", "Talk to Me", .Fill, .Hug, brand_st)
-        ui.kit.divider_h(mut v, "nav_divider", .Dark)
-        let destinations: [LibraryBrowse] = [.All, .Favorites, .Recent]
-        for i in 0..destinations.len {
-            let destination = destinations[i]
-            let kind: ui.kit.ButtonKind = if s.library_browse == destination { .Secondary } else { .Ghost }
-            ui.kit.button(mut v, "destination_${i}", library_browse_title(destination), ui.kit.ButtonStyle { kind, size: .Sm, fill: true }, .Dark, Msg.LibraryBrowse(destination))
-            v.describe(if s.library_browse == destination { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        }
-        ui.kit.divider_h(mut v, "transport_divider", .Dark)
-        library_transport(s, mut v)
-        ui.kit.divider_h(mut v, "utility_divider", .Dark)
-        ui.kit.button(mut v, "playback", "Playback Queue", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Page(.Home))
-        ui.kit.button(mut v, "settings", "Settings…", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Page(.General))
+        v.scroll("sidebar_content", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }, { mut v =>
+            library_transport(s, mut v)
+            ui.kit.divider_h(mut v, "nav_divider", .Dark)
+            let destinations: [LibraryBrowse] = [.All, .Favorites, .Recent]
+            for i in 0..destinations.len {
+                let destination = destinations[i]
+                let kind: ui.kit.ButtonKind = if s.library_browse == destination { .Primary } else { .Ghost }
+                ui.kit.button(mut v, "destination_${i}", library_browse_title(destination), ui.kit.ButtonStyle { kind, size: .Md, fill: true }, .Dark, Msg.LibraryBrowse(destination))
+                v.describe(if s.library_browse == destination { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        })
+        ui.kit.divider_h(mut v, "settings_divider", .Dark)
+        ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost, size: .Md, fill: true }, .Dark, Msg.Page(.General))
     })
 }
 
 fn draw_library_view(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let viewport = v.width()
-    let compact = viewport > 0.0 && viewport < 874.0
-    let side_width: f32 = if compact { 152.0 } else { 186.0 }
+    let compact = viewport > 0.0 && viewport < 912.0
+    let side_width: f32 = if compact { 182.0 } else { 223.0 }
     let browser_width: ui.Sizing = if compact { .Fill } else { .Fixed(300.0) }
     let selected = library_find_index(s, s.library_open_id)
     let root_st = v.style(ui.Style { bg: .Some(t.bg) })
@@ -3699,7 +3743,7 @@ fn draw_library_view(s: State, mut v: ui.View<Msg>) {
 }
 
 fn draw_playback_view(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let root_st = v.style(ui.Style { bg: .Some(t.bg) })
     let bar_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 12.0 } })
     let body_st = v.style(ui.Style { pad: ui.Insets.all(24.0) })
@@ -3710,7 +3754,7 @@ fn draw_playback_view(s: State, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "playback_back", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Library))
             v.text("playback_brand", "Talk to Me", brand_st)
             v.space()
-            ui.kit.button(mut v, "playback_settings", "Settings…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.General))
+            ui.kit.button(mut v, "playback_settings", "Settings", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.General))
         })
         ui.kit.divider_h(mut v, "playback_divider", .Dark)
         v.col("playback_body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: body_st }, { mut v =>
@@ -3725,7 +3769,7 @@ fn draw_playback_view(s: State, mut v: ui.View<Msg>) {
 }
 
 fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = talktome.theme.palette()
     let root_st = v.style(ui.Style { bg: .Some(t.bg) })
     let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 18.0, top: 20.0, right: 18.0, bottom: 14.0 } })
     let content_st = v.style(ui.Style { pad: ui.Insets.all(24.0) })
@@ -3800,13 +3844,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     }
     if s.page is .Library {
         draw_library_view(s, mut v)
-        return
-    }
-    if s.page is .Home {
+    } else if s.page is .Home {
         draw_playback_view(s, mut v)
-        return
+    } else {
+        draw_settings_view(s, mut v)
     }
-    draw_settings_view(s, mut v)
+    talktome.theme.apply(mut v)
 }
 
 fn handle_core_event(mut s: State, ev: CoreEvent, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
@@ -3915,6 +3958,11 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
             s.window_visible = true
             s.page = .Library
             s.pending = .Some(.PageEntered(.Library))
+        } else if ev.action == "playback" {
+            s.panel_visible = false
+            s.window_visible = true
+            s.page = .Home
+            s.pending = .Some(.PageEntered(.Home))
         } else if ev.action == "settings" {
             s.panel_visible = false
             s.window_visible = true
@@ -3973,6 +4021,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Stop => s.pending = .Some(.Stop)
         .Skip => s.pending = .Some(.Skip)
         .Next => s.pending = .Some(.Next)
+        .Previous => s.pending = .Some(.Previous)
         .ReadClipboard => s.pending = .Some(.ReadClipboard)
         .OpenFile => s.pending = .Some(.OpenFile)
         .ImportBook => s.pending = .Some(.ImportBook)

@@ -1,0 +1,42 @@
+namespace talktome
+
+test "Library selection opens book detail and keeps playback available" {
+    let book = LibraryItemView {
+        id: "b1",
+        title: "A Book",
+        total_chunks: 4u64,
+        sections: [LibrarySectionView { title: "Chapter One", chunks: 4u64 }],
+    }
+    let root = ui.key("library_root")
+    let panes = root.child("workspace").child("panes")
+    let browser = panes.child("browser")
+    let detail = panes.child("detail")
+    let widths: [f32] = [1040.0, 720.0]
+    for i in 0..widths.len {
+        let state = State { host: talk_host.HostHandle { box_id: 0u64 }, library: [book.clone()] }
+        let scene = ui.Scene.open<Msg>(256u64, widths[i], 720.0)
+        scene.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let _ = scene.step_with(state, mut sh, text, draw)
+        assert scene.slab.shown.find(root.child("sidebar").child("toggle")) is .Some
+        assert (scene.slab.shown.find(detail.child("overview")) is .Some) == (i == 0u64)
+        let row_id = browser.child("results").child("book_b1")
+        let .Some(row) = scene.slab.shown.find(row_id) else { assert false; return }
+        let rect = scene.slab.shown.presented[row]
+        assert rect.w > 0.0 && rect.h > 0.0
+        let x = rect.x + rect.w * 0.5
+        let y = rect.y + rect.h * 0.5
+        scene.input_with(mut state, .Down { x, y }, draw, on)
+        scene.input_with(mut state, .Up { x, y }, draw, on)
+        assert state.library_open_id == "b1"
+        assert state.pending is .None
+        let _ = scene.step_with(state, mut sh, text, draw)
+        assert scene.slab.shown.find(detail.child("book_b1").child("toc")) is .Some
+        assert scene.slab.shown.find(root.child("sidebar").child("toggle")) is .Some
+        assert (scene.slab.shown.find(row_id) is .Some) == (i == 0u64)
+        scene.input_with(mut state, .Key { key: .Char { ch: 102u32 }, mods: ui.Mods { cmd: true } }, draw, on)
+        let _ = scene.step_with(state, mut sh, text, draw)
+        assert scene.focused() == browser.child("query")
+    }
+}

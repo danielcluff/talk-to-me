@@ -217,6 +217,7 @@ pub struct LibraryItemBody {
     added_ms: i64 = 0
     updated_ms: i64 = 0
     last_played_ms: i64 = 0
+    favorite: bool = false
     progress_chunks: u64 = 0
     total_chunks: u64 = 0
     finished: bool = false
@@ -228,6 +229,9 @@ pub struct LibraryListBody { items: Vec<LibraryItemBody> = [] }
 
 @derive(std.Json)
 pub struct LibraryImportBody { path: str = "" }
+
+@derive(std.Json)
+pub struct LibraryFavoriteBody { favorite: bool }
 
 @derive(std.Json)
 pub struct LibraryPlayBody {

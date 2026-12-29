@@ -353,6 +353,7 @@ priv struct LibraryItemView {
     added_ms: i64 = 0
     updated_ms: i64 = 0
     last_played_ms: i64 = 0
+    favorite: bool = false
     progress_chunks: u64 = 0
     total_chunks: u64 = 0
     finished: bool = false
@@ -468,6 +469,7 @@ priv enum Action {
     LibraryStartOver(u64)
     LibraryReadSection(u64, u64, bool)
     LibraryRemove(u64)
+    LibraryFavorite(u64, bool)
     SpeakText
     VoicesRefresh
     ModelsFolder
@@ -547,7 +549,9 @@ priv enum Msg {
     LibraryStartOver(u64)
     LibraryReadSection(u64, u64, bool)
     LibraryRemove(u64)
+    LibraryFavorite(u64, bool)
     LibraryOpen(u64)
+    LibraryBrowse(LibraryBrowse)
     LibrarySearchEdit(ui.FieldChange)
     LibraryFocusSearch
     LibraryFilter(u64)
@@ -648,6 +652,9 @@ priv struct HotkeyBinding {
     mods: u32 = 0
 }
 
+@derive(Copy, Eq)
+priv enum LibraryBrowse { All, Favorites, Recent }
+
 priv struct State {
     host: talk_host.HostHandle
     page: Page = .Library
@@ -658,6 +665,7 @@ priv struct State {
     jobs: Vec<JobInfo> = []
     library: Vec<LibraryItemView> = []
     library_open_id: str = ""
+    library_browse: LibraryBrowse = .All
     library_search: ui.TextField = ui.TextField {}
     library_filter: u64 = 0u64
     library_sort: u64 = 0u64
@@ -1480,7 +1488,12 @@ fn library_play_index(mut s: State, index: u64, from_start: bool, section: Optio
     let id = s.library[index].id.clone()
     let body = std.json.encode(LibraryPlayBody { from_start, section })
     let res = api(s.host, "POST", "/v1/library/${id}/play", body)
-    if !res.ok { s.notice = error_text(res) } else { s.notice = "" }
+    if res.ok {
+        s.library_open_id = id.clone()
+        s.notice = ""
+    } else {
+        s.notice = error_text(res)
+    }
     refresh_player(mut s, mut buf)
     refresh_library(mut s, mut buf)
 }
@@ -1625,6 +1638,15 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .LibraryContinue(i) => library_play_index(mut s, i, false, .None, mut buf)
         .LibraryStartOver(i) => library_play_index(mut s, i, true, .None, mut buf)
         .LibraryReadSection(i, sec, replay) => library_play_index(mut s, i, replay, .Some(sec), mut buf)
+        .LibraryFavorite(i, favorite) => {
+            if i < s.library.len() {
+                let id = s.library[i].id.clone()
+                let body = std.json.encode(talk_host.LibraryFavoriteBody { favorite })
+                let res = api(s.host, "PATCH", "/v1/library/${id}/favorite", body)
+                s.notice = if res.ok { "" } else { error_text(res) }
+                refresh_library(mut s, mut buf)
+            }
+        }
         .LibraryRemove(i) => {
             if i < s.library.len() {
                 let id = s.library[i].id.clone()
@@ -2483,97 +2505,67 @@ fn library_notice_line(s: State, mut v: ui.View<Msg>) {
     v.text("library_notice", s.notice, st)
 }
 
-fn library_now_playing(s: State, mut v: ui.View<Msg>) {
-    if !player_active(s) { return }
+fn library_transport(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
-
-    let matched: Option<u64> = if s.player.app == "library" { library_find_index(s, s.player.session) } else { .None }
-    let who = source_name(s.player.app)
-    let title = match matched {
-        .Some(i) => s.library[i].title.clone(),
-        .None => if s.player.label.len() > 0u64 { s.player.label.clone() } else if who.len() > 0u64 { who.clone() } else { "Playback".clone() }
-    }
-    let pct: f32 = match matched {
-        .Some(i) => library_progress_fraction(s.library[i]),
-        .None => if s.player.count > 0u64 {
-            ((s.player.index + 1u64).to_f32() / s.player.count.to_f32()).clamp(0.0, 1.0)
-        } else { 0.0 }
-    }
-    let detail = match matched {
-        .Some(i) => {
+    let title_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let active = player_active(s)
+    let current = if active && s.player.app == "library" { library_find_index(s, s.player.session) } else { Option<u64>.None }
+    let selection = library_find_index(s, s.library_open_id)
+    let summary = state_summary(s)
+    let state = if active { if s.player.state == "paused" { "Paused" } else { "Now Playing" } }
+        else if summary == "Idle" { "Nothing playing" } else { summary }
+    v.text_box("transport_status", state, .Fill, .Hug, muted_st)
+    if active {
+        if current is .Some(i) {
             let item = s.library[i]
-            let current = library_current_section(item)
-            if current.len() > 0u64 {
-                "${current} · Book position ${library_progress_percent_view(item)}%"
-            } else {
-                "Book position ${library_progress_percent_view(item)}%"
+            v.text_box("playing_title", item.title, .Fill, .Hug, title_st)
+            ui.kit.progress_bar(mut v, "playing_progress", library_progress_fraction(item), 0.0, .Dark)
+            v.text("playing_position", "${library_progress_percent_view(item)}% through book", muted_st)
+            if s.library_open_id != item.id {
+                ui.kit.button(mut v, "open_playing", "Open Playing Book", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.LibraryOpen(i))
             }
-        }
-        .None => {
-            let label = if who.len() > 0u64 { "${who} · " } else { "" }
-            if s.player.count > 0u64 {
-                "${label}Chunk ${s.player.index + 1u64} of ${s.player.count} · ${s.player.queued} queued"
-            } else {
-                "${label}${s.player.queued} queued"
-            }
+        } else {
+            let title = if s.player.label.len() > 0u64 { s.player.label.clone() } else { source_name(s.player.app) }
+            if title.len() > 0u64 { v.text_box("playing_title", title, .Fill, .Hug, title_st) }
         }
     }
-    card(.Dark, mut v, "now_playing", |mut v| {
-        v.row("np_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 14.0 }, { mut v =>
-            v.col("np_info", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, { mut v =>
-                let state = if s.player.state == "paused" { "Paused" } else { "Now Playing" }
-                v.text_box("np_title", "${state} · ${title}", .Fill, .Hug, title_st)
-                ui.kit.progress_bar(mut v, "np_progress", pct, 0.0, .Dark)
-                v.text("np_detail", detail, muted_st)
-            })
-            v.row("np_controls", ui.Box { h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
-                if matched is .Some(i) && s.library_open_id != s.library[i].id {
-                    ui.kit.button(mut v, "np_book", "Open Book", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryOpen(i))
-                }
-                let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
-                ui.kit.button(mut v, "np_toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.Toggle)
-                ui.kit.button(mut v, "np_stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Stop)
-                ui.kit.button(mut v, "np_skip", "Skip Item", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Skip)
-                ui.kit.button(mut v, "np_next", "Next Sentence", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Next)
-            })
-        })
-    })
+    let label = if active { if s.player.state == "paused" { "Resume" } else { "Pause" } } else { "Play" }
+    let toggle = if !active && selection is .Some(i) { Msg.LibraryContinue(i) } else { Msg.Toggle }
+    ui.kit.button(mut v, "toggle", label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, fill: true, disabled: !active && selection is .None }, .Dark, toggle)
+    let controls = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true, disabled: !active }
+    ui.kit.button(mut v, "next", "Next Sentence", controls, .Dark, Msg.Next)
+    ui.kit.button(mut v, "skip", "Skip Item", controls, .Dark, Msg.Skip)
+    ui.kit.button(mut v, "stop", "Stop", controls, .Dark, Msg.Stop)
 }
 
 fn library_book_row(s: State, mut v: ui.View<Msg>, i: u64, item: LibraryItemView) {
     let t = ui.Theme.dark()
-    let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let row_st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
-    let active = library_item_active(s, item)
-    let author_part = if item.author.len() > 0u64 { " · ${item.author}" } else { "" }
-    let status = if item.finished { "Finished" }
-        else if item.progress_chunks > 0u64 { "${library_progress_percent_view(item)}% through book" }
-        else { "Not started" }
-    let current = if item.finished { "" } else { library_current_section(item) }
-    let position = if current.len() > 0u64 { "${status} · ${current}" } else { status }
-    let live = if active {
-        if s.player.state == "paused" { "Paused · " } else { "Playing · " }
-    } else { "" }
-
-    v.row("book_${item.id}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0, style: row_st }, { mut v =>
-        v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, { mut v =>
-            v.text_box("title", item.title, .Fill, .Hug, name_st)
-            v.text("meta", "${library_format_label(item.format)}${author_part}", muted_st)
-            v.text("position", "${live}${position}", muted_st)
-        })
-        ui.kit.button(mut v, "details", "Details", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryOpen(i))
-        if active {
-            let label = if s.player.state == "paused" { "Resume" } else { "Pause" }
-            ui.kit.button(mut v, "toggle", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Toggle)
-        } else {
-            let label = if item.finished { "Listen Again" } else if item.progress_chunks > 0u64 { "Continue" } else { "Listen" }
-            ui.kit.button(mut v, "listen", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryContinue(i))
-        }
+    let key = "book_${item.id}"
+    let selected = s.library_open_id == item.id
+    let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 8.0)
+        radius: 8.0
+        bg: .Some(if selected { t.accent.with_alpha(0.16) } else { ui.Color.clear() })
+        hover_bg: .Some(t.accent.with_alpha(0.12))
+        focus_for: v.scope_id().child(key)
+    })
+    let status = if library_item_active(s, item) {
+        if s.player.state == "paused" { "Paused" } else { "Playing" }
+    } else if item.finished { "Finished" }
+    else if item.progress_chunks > 0u64 { "${library_progress_percent_view(item)}% through book" }
+    else { "Not started" }
+    let byline = if item.author.len() > 0u64 { item.author.clone() } else { library_format_label(item.format) }
+    let favorite = if item.favorite { " · Favorite" } else { "" }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: row_st }, { mut v =>
+        v.text_box("title", item.title, .Fill, .Hug, name_st)
+        v.text_box("byline", "${byline} · ${status}${favorite}", .Fill, .Hug, muted_st)
     })
     v.on_click(Msg.LibraryOpen(i))
+    v.describe_click_label(item.title)
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
 fn library_in_progress(item: LibraryItemView) -> bool {
@@ -2597,12 +2589,14 @@ fn library_visible_indices(s: State, query: str) -> Vec<u64> {
     for pos in 0..s.library.len() {
         let i = s.library.len() - 1u64 - pos
         let item = s.library[i]
+        if s.library_browse is .Favorites && !item.favorite { continue }
+        if s.library_browse is .Recent && item.last_played_ms == 0i64 && item.progress_chunks == 0u64 && !item.finished { continue }
         if s.library_filter == 1u64 && !library_in_progress(item) { continue }
         if s.library_filter == 2u64 && !item.finished { continue }
         if query.len() > 0u64 && !std.text.lower(item.title).contains(query) && !std.text.lower(item.author).contains(query) { continue }
         indices.push(i)
     }
-    if s.library_sort == 0u64 {
+    if s.library_browse is .Recent || s.library_sort == 0u64 {
         indices.sort_by(|a, b| library_recent_order(s, a, b))
     } else if s.library_sort == 2u64 {
         indices.sort_by(|a, b| std.text.cmp(std.text.lower(s.library[a].title), std.text.lower(s.library[b].title)))
@@ -2610,93 +2604,100 @@ fn library_visible_indices(s: State, query: str) -> Vec<u64> {
     indices
 }
 
+fn library_browse_title(browse: LibraryBrowse) -> str {
+    match browse {
+        .All => "Library"
+        .Favorites => "Favorites"
+        .Recent => "Recent"
+    }
+}
+
 fn library_browse_toolbar(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    v.row("library_top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }, { mut v =>
-        v.text("title", "Library", title_st)
-        v.space()
-        ui.kit.button(mut v, "add_to_library", "Add to Library…", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, Msg.ImportBook)
+    let title_st = v.style(ui.Style { font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    v.row("library_top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+        v.text_box("title", library_browse_title(s.library_browse), .Fill, .Hug, title_st)
+        ui.kit.button(mut v, "add_to_library", "Add to Library…", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.ImportBook)
     })
     if s.library.len() == 0u64 { return }
-    v.row("browse", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }, { mut v =>
-        v.col("search", ui.Box { w: .Fill, h: .Hug }, { mut v =>
-            ui.kit.field(mut v, "query", "Search title or author", s.library_search, .Dark, |move c| Msg.LibrarySearchEdit(move c))
-        })
-        let sorts: [str] = ["Sort: Last Played", "Sort: Recently Added", "Sort: Title"]
-        v.col("sort", ui.Box { w: .Fixed(176.0), h: .Hug }, { mut v =>
-            ui.kit.select(mut v, "sort_picker", "Sort", sorts, .Some(s.library_sort), s.library_sort_open, .Dark, Msg.LibrarySortMenu, |i| Msg.LibrarySort(i))
-        })
-    })
+    ui.kit.field(mut v, "query", "Search title or author", s.library_search, .Dark, |move c| Msg.LibrarySearchEdit(move c))
     let filters: [str] = ["All", "In Progress", "Finished"]
-    ui.kit.segments(mut v, "status_filter", filters, s.library_filter, 272.0, .Dark, |i| Msg.LibraryFilter(i))
+    ui.kit.segments(mut v, "status_filter", filters, s.library_filter, 242.0, .Dark, |i| Msg.LibraryFilter(i))
+    if !(s.library_browse is .Recent) {
+        let sorts: [str] = ["Sort: Last Played", "Sort: Recently Added", "Sort: Title"]
+        ui.kit.select(mut v, "sort_picker", "Sort", sorts, .Some(s.library_sort), s.library_sort_open, .Dark, Msg.LibrarySortMenu, |i| Msg.LibrarySort(i))
+    }
 }
 
 fn page_library_list(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let section_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    library_notice_line(s, mut v)
-
-    if s.library.len() == 0u64 {
-        card(.Dark, mut v, "library_empty", |mut v| {
-            v.text("empty_title", "Your Library is empty", section_st)
-            v.text("empty_body", "Drop DRM-free EPUB, Markdown, or plain text files anywhere in this window.", muted_st)
-            v.row("empty_actions", ui.Box { h: .Hug }, { mut v =>
-                ui.kit.button(mut v, "empty_add", "Add to Library…", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.ImportBook)
-            })
-        })
-        return
-    }
-
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let query = std.text.lower(s.library_search.value.trim())
+    let filtered = s.library_filter != 0u64 || query.len() > 0u64
     let indices = library_visible_indices(s, query)
     if indices.len() == 0u64 {
-        card(.Dark, mut v, "library_no_matches", |mut v| {
-            v.text("title", "No matching books", section_st)
-            v.text("help", "Try a different title or author, or change the status filter.", muted_st)
-            v.row("actions", ui.Box { h: .Hug }, { mut v =>
-                let clear_label = if s.library_filter == 0u64 { "Clear Search" } else { "Clear Filters" }
-                ui.kit.button(mut v, "clear", clear_label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryClearFilters)
-            })
-        })
+        let message = if s.library.len() == 0u64 {
+            "Drop DRM-free EPUB, Markdown, or plain text files anywhere in this window."
+        } else if filtered {
+            "No matching books."
+        } else if s.library_browse is .Favorites {
+            "Select a book and choose Add Favorite to keep it here."
+        } else { "Books you listen to appear here." }
+        v.text_box("empty", message, .Fill, .Hug, muted_st)
+        if filtered {
+            let label = if s.library_filter == 0u64 { "Clear Search" } else { "Clear Filters" }
+            ui.kit.button(mut v, "clear_empty", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryClearFilters)
+        }
         return
     }
-
-    if s.library_filter == 0u64 && query.len() == 0u64 {
-        let shelf = Vec.new<u64>()
-        for i in 0..indices.len() {
-            let ix = indices[i]
-            if library_in_progress(s.library[ix]) { shelf.push(ix) }
-        }
-        if shelf.len() > 0u64 {
-            shelf.sort_by(|a, b| library_recent_order(s, a, b))
-            v.text("continue_heading", "Continue Listening", section_st)
-            ui.kit.card(mut v, "continue_shelf", 0.0, 0.0, 10.0, .Dark, |mut v| {
-                let count = if shelf.len() < 3u64 { shelf.len() } else { 3u64 }
-                for pos in 0..count {
-                    let i = shelf[pos]
-                    if pos > 0u64 { ui.kit.divider_h(mut v, "separator_${i}", .Dark) }
-                    library_book_row(s, mut v, i, s.library[i])
-                }
-            })
-        }
-    }
-
-    let heading = if s.library_filter == 0u64 && query.len() == 0u64 { "All Documents" } else { "Results" }
     v.row("results_header", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
-        v.text("heading", heading, section_st)
-        v.text("count", library_count_label(indices.len(), "document", "documents"), muted_st)
-        v.space()
-        if s.library_filter != 0u64 || query.len() > 0u64 {
-            let clear_label = if s.library_filter == 0u64 { "Clear Search" } else { "Clear Filters" }
-            ui.kit.button(mut v, "clear", clear_label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryClearFilters)
+        v.text_box("count", library_count_label(indices.len(), "document", "documents"), .Fill, .Hug, muted_st)
+        if filtered {
+            let label = if s.library_filter == 0u64 { "Clear Search" } else { "Clear Filters" }
+            ui.kit.button(mut v, "clear", label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryClearFilters)
         }
     })
-    ui.kit.card(mut v, "results", 0.0, 0.0, 10.0, .Dark, |mut v| {
-        for pos in 0..indices.len() {
-            let i = indices[pos]
-            if pos > 0u64 { ui.kit.divider_h(mut v, "separator_${i}", .Dark) }
+    for pos in 0..indices.len() {
+        let i = indices[pos]
+        library_book_row(s, mut v, i, s.library[i])
+    }
+}
+
+fn library_overview(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.text("heading", "Your Library", title_st)
+    if s.library.len() == 0u64 {
+        v.text_box("empty", "Add a book or document to listen and browse its chapters here.", .Fill, .Hug, muted_st)
+        return
+    }
+    let started = Vec.new<u64>()
+    for i in 0..s.library.len() {
+        if library_in_progress(s.library[i]) { started.push(i) }
+    }
+    if started.len() > 0u64 {
+        started.sort_by(|a, b| library_recent_order(s, a, b))
+        v.text("continue", "Continue Listening", heading_st)
+        card(.Dark, mut v, "continue_shelf", |mut v| {
+            for pos in 0..min_u64(3u64, started.len()) {
+                let i = started[pos]
+                let item = s.library[i]
+                v.row("continue_${item.id}", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, { mut v =>
+                    v.col("item", ui.Box { w: .Fill, h: .Hug }, { mut v => library_book_row(s, mut v, i, item) })
+                    let active = library_item_active(s, item)
+                    let action = if active { Msg.Toggle } else { Msg.LibraryContinue(i) }
+                    let label = if active { if s.player.state == "paused" { "Resume" } else { "Pause" } } else { "Continue" }
+                    ui.kit.button(mut v, "listen", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, action)
+                })
+            }
+        })
+    }
+    v.text("added", "Recently Added", heading_st)
+    card(.Dark, mut v, "recent_additions", |mut v| {
+        for pos in 0..min_u64(5u64, s.library.len()) {
+            let i = s.library.len() - pos - 1u64
             library_book_row(s, mut v, i, s.library[i])
         }
     })
@@ -2710,11 +2711,11 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View
     let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
 
     v.row("book_nav", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
-        ui.kit.button(mut v, "library_back", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryBack)
+        ui.kit.button(mut v, "library_back", "‹ Browse", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryBack)
         v.space()
-        ui.kit.button(mut v, "remove_book", "Remove from Library", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.LibraryRemove(index))
+        let label = if item.favorite { "Remove Favorite" } else { "Add Favorite" }
+        ui.kit.button(mut v, "favorite", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryFavorite(index, !item.favorite))
     })
-    library_notice_line(s, mut v)
 
     let active = library_item_active(s, item)
     let author_part = if item.author.len() > 0u64 { "${item.author} · " } else { "" }
@@ -2790,20 +2791,7 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View
         }
     })
     v.text("book_hint", "Continue rewinds one sentence for context. Chapter actions play from that point through the rest of the book.", muted_st)
-}
-
-fn page_library(s: State, mut v: ui.View<Msg>) {
-    if s.library_open_id.len() > 0u64 {
-        match library_find_index(s, s.library_open_id) {
-            .Some(i) => {
-                let item = s.library[i].clone()
-                page_library_book(s, i, item, mut v)
-                return
-            }
-            .None => {}
-        }
-    }
-    page_library_list(s, mut v)
+    ui.kit.button(mut v, "remove_book", "Remove from Library", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.LibraryRemove(index))
 }
 
 fn page_general(s: State, mut v: ui.View<Msg>) {
@@ -3633,37 +3621,79 @@ fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+fn draw_library_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(14.0, 20.0) })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    v.scroll("sidebar", ui.Box { w: .Fixed(width), h: .Fill, gap: 8.0, style: side_st }, { mut v =>
+        v.text_box("brand", "Talk to Me", .Fill, .Hug, brand_st)
+        ui.kit.divider_h(mut v, "nav_divider", .Dark)
+        let destinations: [LibraryBrowse] = [.All, .Favorites, .Recent]
+        for i in 0..destinations.len {
+            let destination = destinations[i]
+            let kind: ui.kit.ButtonKind = if s.library_browse == destination { .Secondary } else { .Ghost }
+            ui.kit.button(mut v, "destination_${i}", library_browse_title(destination), ui.kit.ButtonStyle { kind, size: .Sm, fill: true }, .Dark, Msg.LibraryBrowse(destination))
+            v.describe(if s.library_browse == destination { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+        ui.kit.divider_h(mut v, "transport_divider", .Dark)
+        library_transport(s, mut v)
+        ui.kit.divider_h(mut v, "utility_divider", .Dark)
+        ui.kit.button(mut v, "playback", "Playback Queue", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Page(.Home))
+        ui.kit.button(mut v, "settings", "Settings…", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Page(.General))
+    })
+}
+
 fn draw_library_view(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
+    let viewport = v.width()
+    let compact = viewport > 0.0 && viewport < 874.0
+    let side_width: f32 = if compact { 152.0 } else { 186.0 }
+    let browser_width: ui.Sizing = if compact { .Fill } else { .Fixed(300.0) }
+    let selected = library_find_index(s, s.library_open_id)
     let root_st = v.style(ui.Style { bg: .Some(t.bg) })
-    let bar_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 28.0, top: 14.0, right: 24.0, bottom: 12.0 } })
-    let body_st = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 18.0, right: 28.0, bottom: 22.0 } })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let status_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let browser_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(16.0, 18.0), clip_children: true })
+    let detail_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(20.0, 18.0), clip_children: true })
+    let drawer_st = v.style(ui.Style { fade_enter: true, enter_dy: 16.0 })
+    let feedback_st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 10.0) })
 
-    v.col("library_root", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
-        v.row("library_appbar", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, style: bar_st }, { mut v =>
-            v.col("appbar_brand", ui.Box { h: .Hug, gap: 1.0 }, { mut v =>
-                v.text("brand", "Talk to Me", brand_st)
-                v.text("status", state_summary(s), status_st)
-            })
-            v.space()
-            ui.kit.button(mut v, "appbar_playback", "Playback", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Home))
-            ui.kit.button(mut v, "appbar_settings", "Settings…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.General))
-        })
-        ui.kit.divider_h(mut v, "appbar_divider", .Dark)
-        v.col("library_body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: body_st }, { mut v =>
-            pair_prompt_card(s, mut v)
-            if s.drop_active { drop_banner(mut v) }
-            import_feedback(s, mut v)
-            if s.library_open_id.len() == 0u64 {
-                library_browse_toolbar(s, mut v)
+    v.row("library_root", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
+        draw_library_sidebar(s, side_width, mut v)
+        ui.kit.divider_v(mut v, "sidebar_divider", .Dark)
+        v.col("workspace", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+            if s.drop_active || s.import_result.len() > 0u64 || s.notice.len() > 0u64 || s.pending_pair_id is .Some {
+                v.col("feedback", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: feedback_st }, { mut v =>
+                    pair_prompt_card(s, mut v)
+                    if s.drop_active { drop_banner(mut v) }
+                    import_feedback(s, mut v)
+                    library_notice_line(s, mut v)
+                })
             }
-            let content_key = if s.library_open_id.len() == 0u64 { "library_content" } else { "book_content_${s.library_open_id}" }
-            v.scroll(content_key, ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
-                page_library(s, mut v)
+            v.row("panes", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                if !compact || selected is .None {
+                    v.col("browser", ui.Box { w: browser_width, h: .Fill, gap: 10.0, style: browser_st }, { mut v =>
+                        library_browse_toolbar(s, mut v)
+                        ui.kit.divider_h(mut v, "browser_divider", .Dark)
+                        v.scroll("results", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }, { mut v =>
+                            page_library_list(s, mut v)
+                        })
+                    })
+                }
+                if !compact { ui.kit.divider_v(mut v, "detail_divider", .Dark) }
+                if !compact || selected is .Some {
+                    v.col("detail", ui.Box { w: .Fill, h: .Fill, style: detail_st }, { mut v =>
+                        if selected is .Some(i) {
+                            let item = s.library[i]
+                            v.scroll("book_${item.id}", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: drawer_st }, { mut v =>
+                                page_library_book(s, i, item, mut v)
+                            })
+                        } else {
+                            v.scroll("overview", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }, { mut v =>
+                                library_overview(s, mut v)
+                            })
+                        }
+                    })
+                }
             })
-            library_now_playing(s, mut v)
         })
     })
 }
@@ -3738,7 +3768,7 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
             v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
                 match s.page {
                     .Home => page_home(s, mut v)
-                    .Library => page_library(s, mut v)
+                    .Library => page_library_list(s, mut v)
                     .General => page_general(s, mut v)
                     .Models => page_models(s, mut v)
                     .Voices => page_voices(s, mut v)
@@ -3762,7 +3792,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Hotkey { id: 4u32 }, ui.Mods {}, Msg.Hotkey(4u32))
     v.key(ui.KeyIn.Hotkey { id: 5u32 }, ui.Mods {}, Msg.Hotkey(5u32))
     v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, Msg.Hotkey(6u32))
-    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, Msg.LibraryBack) // ⌘1
+    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, Msg.LibraryBrowse(.All)) // ⌘1
     v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods { cmd: true }, Msg.ImportBook) // ⌘O
     v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, Msg.OpenSettings) // ⌘,
     if s.library.len() > 0u64 {
@@ -3950,12 +3980,24 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .LibraryStartOver(i) => s.pending = .Some(.LibraryStartOver(i))
         .LibraryReadSection(i, sec, replay) => s.pending = .Some(.LibraryReadSection(i, sec, replay))
         .LibraryRemove(i) => s.pending = .Some(.LibraryRemove(i))
+        .LibraryFavorite(i, favorite) => s.pending = .Some(.LibraryFavorite(i, favorite))
         .LibraryOpen(i) => {
             if i < s.library.len() {
                 s.page = .Library
                 s.library_open_id = s.library[i].id.clone()
                 s.library_sort_open = false
             }
+            s.pending = .None
+        }
+        .LibraryBrowse(browse) => {
+            s.page = .Library
+            if s.library_browse != browse {
+                s.library_search.set("")
+                s.library_filter = 0u64
+            }
+            s.library_browse = browse
+            s.library_open_id = ""
+            s.library_sort_open = false
             s.pending = .None
         }
         .LibraryBack => {
@@ -3973,7 +4015,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.page = .Library
             s.library_open_id = ""
             s.library_sort_open = false
-            let target = ui.Id.root().child("library_root").child("library_body").child("browse").child("search").child("query")
+            let target = ui.Id.root().child("library_root").child("workspace").child("panes").child("browser").child("query")
             cmds.focus(target)
             s.pending = .None
         }

@@ -68,6 +68,7 @@ priv fn library_item_body(item: talk_core.LibraryItem) -> LibraryItemBody {
         added_ms: item.added_ms,
         updated_ms: item.updated_ms,
         last_played_ms: item.last_played_ms,
+        favorite: item.favorite,
         progress_chunks: item.progress_chunks,
         total_chunks: total,
         finished: item.finished,
@@ -375,6 +376,26 @@ pub fn import_library_path(h: HostHandle, path: str) -> Result<LibraryItemBody, 
     .Ok { value: body }
 }
 
+fn set_library_favorite(h: HostHandle, id: str, favorite: bool) -> bool needs { std.sys.Fs, HostBridge } {
+    let sh = h.state_shared()
+    let (found, changed) = std.sync.Shared.with_mutex(sh) { mut st =>
+        for i in 0..st.library.items.len() {
+            if st.library.items[i].id != id { continue }
+            if st.library.items[i].favorite == favorite { return (true, false) }
+            st.library.items[i].favorite = favorite
+            st.library_dirty = true
+            return (true, true)
+        }
+        (false, false)
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if changed {
+        flush_library_if_dirty(h)
+        wake_ui()
+    }
+    found
+}
+
 pub fn remove_library_item(h: HostHandle, id: str) -> bool needs { std.sys.Fs, HostBridge } {
     let sh = h.state_shared()
     let removed = std.sync.Shared.with_mutex(sh) { mut st =>
@@ -627,6 +648,14 @@ pub fn library_route(h: HostHandle, req: ApiRequest, path: str) -> ApiResponse
             return json_of(200u16, OkBody { ok: true })
         }
         return json_error(404u16, "no such book")
+    }
+    if req.method is .Patch && action == "favorite" {
+        let parsed: Option<LibraryFavoriteBody> = try { .Some(std.json.decode<LibraryFavoriteBody>(req.body)?) } catch { std.json.Bad { .. } => .None }
+        if parsed is .Some(body) {
+            if set_library_favorite(h, id, body.favorite) { return json_of(200u16, OkBody { ok: true }) }
+            return json_error(404u16, "no such book")
+        }
+        return json_error(400u16, "invalid JSON body")
     }
     if req.method is .Post && action == "play" {
         let body: LibraryPlayBody = if req.body.len() == 0u64 {

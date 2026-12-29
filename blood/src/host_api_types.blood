@@ -27,6 +27,7 @@ pub struct PlayerBody {
     index: u64 = 0
     count: u64 = 0
     queued: u64 = 0
+    seeking: bool = false
     model: str = ""
     model_state: str = ""
     model_error: str = ""

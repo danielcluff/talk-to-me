@@ -92,6 +92,7 @@ fn start_job(mut r: Runtime, move j: Job) {
     r.cursor_chunk = 0u64
     r.cursor_sample = 0u64
     r.gap_left = 0u64
+    r.seek_frames = 0u64
     r.chunk_announced = false
     r.push_event(Event { kind: .JobStarted, job: id, count: n })
 }
@@ -365,7 +366,9 @@ pub fn Runtime.remove_job(mut r: Runtime, id: u64) -> bool {
 // ------------------------------------------------------------ transport
 
 @derive(Copy, Eq)
-pub enum Command { Pause, Resume, Toggle, Stop, Next, Previous, Skip }
+pub enum Command { Pause, Resume, Toggle, Stop, Next, Previous, Skip, Back15, Forward15 }
+
+pub const seek_seconds: u32 = 15u32
 
 pub fn Runtime.command(mut r: Runtime, cmd: Command) {
     let was_paused = r.paused
@@ -374,6 +377,7 @@ pub fn Runtime.command(mut r: Runtime, cmd: Command) {
         .Resume => { r.paused = false }
         .Toggle => { r.paused = !r.paused }
         .Stop => {
+            r.seek_frames = 0u64
             drop_hold(mut r, "stopped")
             let jobs = std.mem.take(mut r.pending)
             for i in 0..jobs.len() {
@@ -386,6 +390,7 @@ pub fn Runtime.command(mut r: Runtime, cmd: Command) {
             r.paused = false
         }
         .Skip => {
+            r.seek_frames = 0u64
             if r.current is .None && r.hold is .Some {
                 end_hold(mut r, "skipped")
             } else {
@@ -393,6 +398,7 @@ pub fn Runtime.command(mut r: Runtime, cmd: Command) {
             }
         }
         .Next => {
+            r.seek_frames = 0u64
             let has_cur = r.current is .Some
             if has_cur {
                 let chunks_len = match r.current {
@@ -410,6 +416,7 @@ pub fn Runtime.command(mut r: Runtime, cmd: Command) {
             }
         }
         .Previous => {
+            r.seek_frames = 0u64
             if r.current is .Some {
                 let threshold = (r.sample_rate.to_u64() * 3u64) / 2u64
                 if r.cursor_sample <= threshold && r.cursor_chunk > 0u64 {
@@ -427,6 +434,19 @@ pub fn Runtime.command(mut r: Runtime, cmd: Command) {
                 r.chunk_announced = false
             }
         }
+        .Back15 => {
+            r.seek_frames = 0u64
+            let frames = r.sample_rate.to_u64() * seek_seconds.to_u64()
+            rewind_time(mut r, frames)
+        }
+        .Forward15 => {
+            if r.current is .Some {
+                let rate = r.sample_rate.to_u64()
+                let frames = seek_seconds.to_u64() * rate
+                r.seek_frames = std.num.min<u64>(r.seek_frames + frames, rate * 120u64)
+                advance_time_seek(mut r)
+            }
+        }
     }
     if was_paused != r.paused {
         r.push_event(Event { kind: .PlayerState, state: if r.paused { "paused" } else { "playing" }.clone() })
@@ -435,13 +455,74 @@ pub fn Runtime.command(mut r: Runtime, cmd: Command) {
 
 // ------------------------------------------------------------ audio path
 
+fn pause_frames(chunk: Chunk, sample_rate: u32) -> u64 {
+    chunk.pause_after_ms.to_u64() * sample_rate.to_u64() / 1000u64
+}
+
+fn rewind_time(mut r: Runtime, frames: u64) {
+    let job = match Option.take(mut r.current) {
+        .Some(v) => v,
+        .None => return
+    }
+    let remaining = frames
+    while remaining > 0u64 {
+        let heard = std.num.min<u64>(remaining, r.cursor_sample)
+        r.cursor_sample -= heard
+        remaining -= heard
+        if remaining == 0u64 || r.cursor_chunk == 0u64 { break }
+        let previous = r.cursor_chunk - 1u64
+        let gap = pause_frames(job.chunks[previous], r.sample_rate)
+        let past_gap = gap - std.num.min<u64>(gap, r.gap_left)
+        if remaining <= past_gap {
+            r.gap_left += remaining
+            break
+        }
+        remaining -= past_gap
+        r.cursor_chunk = previous
+        r.cursor_sample = job.audio[previous].frames ?? 0u64
+        r.gap_left = 0u64
+    }
+    job.freed_upto = std.num.min<u64>(job.freed_upto, r.cursor_chunk)
+    r.chunk_announced = false
+    r.current = .Some(move job)
+}
+
+fn advance_time_seek(mut r: Runtime) {
+    if r.seek_frames == 0u64 { return }
+    let .Some(job) = r.current else { r.seek_frames = 0u64; return }
+    while r.seek_frames > 0u64 {
+        let gap = std.num.min<u64>(r.seek_frames, r.gap_left)
+        r.gap_left -= gap
+        r.seek_frames -= gap
+        if r.seek_frames == 0u64 { break }
+        if r.cursor_chunk >= job.chunks.len() {
+            r.seek_frames = 0u64
+            break
+        }
+        // The engine synthesizes the cursor chunk next, even while paused.
+        let .Some(length) = job.audio[r.cursor_chunk].frames else { return }
+        let available = length - std.num.min<u64>(r.cursor_sample, length)
+        if r.seek_frames < available {
+            r.cursor_sample += r.seek_frames
+            r.seek_frames = 0u64
+        } else {
+            r.seek_frames -= available
+            r.gap_left = pause_frames(job.chunks[r.cursor_chunk], r.sample_rate)
+            r.cursor_chunk += 1u64
+            r.cursor_sample = 0u64
+        }
+    }
+    r.chunk_announced = false
+    r.push_event(Event { kind: .PlayerState, state: if r.paused { "paused" } else { "playing" }.clone() })
+}
+
 /// Fill `out` (interleaved) with frames; returns frames written. Matches `pull`.
 pub fn Runtime.pull(mut r: Runtime, mut out: [f32], n_frames: u64) -> u64 {
     let ch = r.channels
     let out_len = out.len()
     let written: u64 = 0u64
     while written < n_frames {
-        if r.paused { break }
+        if r.paused || r.seek_frames > 0u64 { break }
         if r.current is .None { break }
         if r.gap_left > 0u64 {
             let room = n_frames - written
@@ -580,6 +661,7 @@ pub fn Runtime.next_work(r: Runtime) -> Option<SynthWork> {
 /// Store synthesized PCM for a job chunk. Empty PCM marks a failed chunk.
 pub fn Runtime.store_audio(mut r: Runtime, job_id: u64, index: u64, move pcm: Vec<f32>) -> bool {
     let failed = pcm.len() == 0u64
+    let frames = pcm.len() / r.channels.to_u64()
     let cur_match = match r.current {
         .Some(c) => c.id == job_id && index < c.audio.len(),
         .None => false
@@ -593,11 +675,13 @@ pub fn Runtime.store_audio(mut r: Runtime, job_id: u64, index: u64, move pcm: Ve
         let chunk_count = job.chunks.len()
         job.audio[index].pcm = move pcm
         job.audio[index].ready = true
+        job.audio[index].frames = .Some(frames)
         if failed { job.failed_chunks += 1u64 }
         r.current = .Some(move job)
         if failed {
             r.push_event(Event { kind: .ChunkFailed, job: job_id, index: index.to_u32(), count: chunk_count.to_u32(), state: "failed".clone() })
         }
+        advance_time_seek(mut r)
         return true
     }
     for i in 0..r.pending.len() {
@@ -611,6 +695,7 @@ pub fn Runtime.store_audio(mut r: Runtime, job_id: u64, index: u64, move pcm: Ve
             let chunk_count = job.chunks.len()
             job.audio[index].pcm = move pcm
             job.audio[index].ready = true
+            job.audio[index].frames = .Some(frames)
             if failed { job.failed_chunks += 1u64 }
             let _ = try { r.pending.insert(i, move job)?; true } catch { std.NotFound => false }
             if failed {
@@ -706,6 +791,7 @@ pub struct PlayerSnapshot {
     index: u64
     count: u64
     queued: u64
+    seeking: bool = false
     model: str
     model_state: str
     model_error: str
@@ -724,6 +810,7 @@ pub fn Runtime.player_snapshot(r: Runtime) -> PlayerSnapshot {
                 index: r.cursor_chunk,
                 count: j.chunks.len(),
                 queued: r.pending.len(),
+                seeking: r.seek_frames > 0u64,
                 model: r.settings.model.clone(),
                 model_state: model_load_name(r.load_state).clone(),
                 model_error: if r.load_state is .Failed { r.load_error.clone() } else { "" },

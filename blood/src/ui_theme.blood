@@ -1,12 +1,12 @@
 /// Shared colors for the desktop window and quick panel.
 namespace talktome.theme
 
-const BACKGROUND: u32 = 0x10141du32
-const SURFACE: u32 = 0x171e2bu32
-const BORDER: u32 = 0x273246u32
-const TEXT: u32 = 0xf3f6fcu32
-const MUTED: u32 = 0xaab6c9u32
-const SUBTLE: u32 = 0x74839bu32
+const BACKGROUND: u32 = 0x111113u32
+const SURFACE: u32 = 0x18181bu32
+const BORDER: u32 = 0x27272au32
+const TEXT: u32 = 0xf4f4f5u32
+const MUTED: u32 = 0xa1a1aau32
+const SUBTLE: u32 = 0x71717au32
 const BLUE: u32 = 0x2664d8u32
 const BLUE_INK: u32 = 0x81aaffu32
 

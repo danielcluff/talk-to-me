@@ -133,6 +133,7 @@ pub fn player_body_from_snapshot(move p: talk_core.PlayerSnapshot) -> PlayerBody
         index: p.index,
         count: p.count,
         queued: p.queued,
+        seeking: p.seeking,
         model: p.model,
         model_state: p.model_state,
         model_error: p.model_error,
@@ -308,6 +309,8 @@ pub fn dispatch(h: HostHandle, req: ApiRequest) -> ApiResponse
             else if cmd == "stop" { .Some(.Stop) }
             else if cmd == "next" { .Some(.Next) }
             else if cmd == "previous" { .Some(.Previous) }
+            else if cmd == "back-15" { .Some(.Back15) }
+            else if cmd == "forward-15" { .Some(.Forward15) }
             else if cmd == "skip" { .Some(.Skip) }
             else { .None }
         let command = match c {

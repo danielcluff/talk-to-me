@@ -105,6 +105,8 @@ pub fn model_load_name(s: ModelLoad) -> str {
 pub struct AudioSlot {
     pcm: Vec<f32> = []
     ready: bool = false
+    /// Duration stays known when the engine releases the PCM.
+    frames: Option<u64> = .None
 }
 
 pub struct Job {
@@ -190,6 +192,7 @@ pub struct Runtime {
     cursor_chunk: u64 = 0
     cursor_sample: u64 = 0
     gap_left: u64 = 0
+    seek_frames: u64 = 0
     chunk_announced: bool = false
     paused: bool = false
 
@@ -242,7 +245,7 @@ pub fn clone_job(j: Job) -> Job {
         for k in 0..j.audio[i].pcm.len() {
             pcm.push(j.audio[i].pcm[k])
         }
-        audio.push(AudioSlot { pcm, ready: j.audio[i].ready })
+        audio.push(AudioSlot { pcm, ready: j.audio[i].ready, frames: j.audio[i].frames })
     }
     Job {
         id: j.id,

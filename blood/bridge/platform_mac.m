@@ -184,6 +184,10 @@ int32_t btm_platform_init(void) {
     return 0;
 }
 
+bool btm_reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
 void btm_activate_app(void) {
     if (NSApp) [NSApp activateIgnoringOtherApps:YES];
 }

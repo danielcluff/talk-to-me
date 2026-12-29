@@ -15,6 +15,7 @@ extern service Bridge {
     fn btm_exit() = "btm_exit"
 
     fn btm_platform_init() -> i32 = "btm_platform_init"
+    fn btm_reduce_motion() -> bool = "btm_reduce_motion"
     fn btm_activate_app() = "btm_activate_app"
     fn btm_status_init() -> i32 = "btm_status_init"
     fn btm_status_set(mode: i32, dim: i32) = "btm_status_set"
@@ -56,12 +57,14 @@ extern service Bridge {
 @derive(std.Json)
 priv struct PlayerState {
     state: str = "idle"
+    job: Option<u64> = .None
     app: str = ""
     label: str = ""
     session: str = ""
     index: u64 = 0
     count: u64 = 0
     queued: u64 = 0
+    seeking: bool = false
     model: str = "kokoro"
     model_state: str = "unloaded"
     model_error: str = ""
@@ -462,7 +465,8 @@ priv enum Action {
     Stop
     Skip
     Next
-    Previous
+    Back15
+    Forward15
     ReadClipboard
     OpenFile
     ImportBook
@@ -543,7 +547,8 @@ priv enum Msg {
     Stop
     Skip
     Next
-    Previous
+    Back15
+    Forward15
     ReadClipboard
     OpenFile
     ImportBook
@@ -662,6 +667,8 @@ priv struct State {
     page: Page = .Library
     drop_active: bool = false
     player: PlayerState = PlayerState {}
+    playing_title_started_ns: u64 = 0u64
+    reduce_motion: bool = false
     models: Vec<ModelInfo> = []
     voices: Vec<VoiceInfo> = []
     jobs: Vec<JobInfo> = []
@@ -759,7 +766,10 @@ fn refresh_player(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, st
     let res = api(s.host, "GET", "/v1/player", "")
     if !res.ok { return }
     let parsed: Option<PlayerState> = try { .Some(std.json.decode<PlayerState>(res.body)?) } catch { std.json.Bad { .. } => .None }
-    if move parsed is .Some(v) { s.player = move v }
+    if move parsed is .Some(v) {
+        if v.job != s.player.job || v.label != s.player.label { s.playing_title_started_ns = std.perf.now_ns() }
+        s.player = move v
+    }
 }
 
 fn refresh_library(mut s: State, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
@@ -1587,7 +1597,8 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .Stop => { let _ = api(s.host, "POST", "/v1/player/stop", ""); refresh_player(mut s, mut buf) }
         .Skip => { let _ = api(s.host, "POST", "/v1/player/skip", ""); refresh_player(mut s, mut buf) }
         .Next => { let _ = api(s.host, "POST", "/v1/player/next", ""); refresh_player(mut s, mut buf) }
-        .Previous => { let _ = api(s.host, "POST", "/v1/player/previous", ""); refresh_player(mut s, mut buf) }
+        .Back15 => { let _ = api(s.host, "POST", "/v1/player/back-15", ""); refresh_player(mut s, mut buf) }
+        .Forward15 => { let _ = api(s.host, "POST", "/v1/player/forward-15", ""); refresh_player(mut s, mut buf) }
         .ReadClipboard => {
             if sh.clipboard_read() is .Some(txt) {
                 if txt.len() > 0u64 {
@@ -2514,6 +2525,7 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
     let bg = if primary { t.accent } else { ui.Color.clear() }
     let ink = if primary { ui.Color.from_rgb(0xffffffu32, 1.0) }
         else if symbol == "star.fill" { talktome.theme.accent_ink() } else { t.text }
+    let glyph_size: f32 = if symbol == "gobackward.15" || symbol == "goforward.15" { 30.0 } else { 20.0 }
     v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size) }, { mut v =>
         let st = v.style(ui.Style {
             corners: .Capsule
@@ -2535,49 +2547,76 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
             v.rect("action", ui.Box { w: .Fill, h: .Fill, style: st })
             v.describe(ui.DISABLED, label)
         }
-        let inset = (size - 20.0) * 0.5
+        let inset = (size - glyph_size) * 0.5
         let overlay = v.style(ui.Style { pad: ui.Insets.all(inset), opacity: if enabled { 1.0 } else { 0.42 } })
         v.col("glyph", ui.Box { w: .Fill, h: .Fill, style: overlay }, { mut v =>
             v.decorative()
-            v.system_symbol("symbol", symbol, 20.0, 16.0, ui.FACE_SEMIBOLD, .Color { color: ink })
+            v.system_symbol("symbol", symbol, glyph_size, glyph_size - 4.0, ui.FACE_SEMIBOLD, .Color { color: ink })
         })
     })
 }
 
-fn library_transport(s: State, mut v: ui.View<Msg>) {
+fn playing_title(s: State, title: str, width: f32, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
-    let title_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let font = ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center)
+    let text_st = v.style(ui.Style { font, color: .Some(t.text) })
+    let text_width = v.measure_text(title, font) + 3.0
+    if s.reduce_motion || text_width <= width {
+        v.text_box("playing_title", title, .Fill, .Hug, text_st)
+        return
+    }
+    let overflow = text_width - width
+    // Hold each end long enough to read, then slide back smoothly.
+    let travel_ms = overflow * 36.0
+    let period_ms = (2.0 * travel_ms + 2400.0).to_u64()
+    let elapsed_ms = v.now_ns.saturating_sub(s.playing_title_started_ns) / 1_000_000u64
+    let phase_ms = (elapsed_ms % period_ms).to_f32()
+    let outward = ((phase_ms - 1200.0) / travel_ms).clamp(0.0, 1.0)
+    let inward = ((phase_ms - 2400.0 - travel_ms) / travel_ms).clamp(0.0, 1.0)
+    let offset = overflow * (outward - inward)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("playing_marquee", ui.Box { w: .Fill, h: .Hug, style: clip }, { mut v =>
+        v.row("track", ui.Box { w: .Fixed(text_width - offset), h: .Hug, justify: .End }, { mut v =>
+            v.text_box("playing_title", title, .Fixed(text_width), .Hug, text_st)
+        })
+    })
+}
+
+fn library_transport(s: State, width: f32, mut v: ui.View<Msg>) {
+    let t = talktome.theme.palette()
+    let muted_st = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(t.muted) })
     let active = player_active(s)
     let current = if active && s.player.app == "library" { library_find_index(s, s.player.session) } else { Option<u64>.None }
     let selection = library_find_index(s, s.library_open_id)
     let summary = state_summary(s)
-    let state = if active { if s.player.state == "paused" { "Paused" } else { "Now Playing" } }
+    let state = if s.player.seeking { "Seeking…" }
+        else if active { if s.player.state == "paused" { "Paused" } else { "Now Playing" } }
         else if summary == "Idle" { "Nothing playing" } else { summary }
     v.text_box("transport_status", state, .Fill, .Hug, muted_st)
     if active {
         if current is .Some(i) {
             let item = s.library[i]
-            v.text_box("playing_title", item.title, .Fill, .Hug, title_st)
+            playing_title(s, item.title, width, mut v)
+            if item.author.len() > 0u64 {
+                v.text_box("playing_author", item.author, .Fill, .Hug, muted_st)
+            }
             ui.kit.progress_bar(mut v, "playing_progress", library_progress_fraction(item), 0.0, .Dark)
-            v.text("playing_position", "${library_progress_percent_view(item)}% through book", muted_st)
+            v.text_box("playing_position", "${library_progress_percent_view(item)}% through book", .Fill, .Hug, muted_st)
             if s.library_open_id != item.id {
                 ui.kit.button(mut v, "open_playing", "Open Playing Book", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.LibraryOpen(i))
             }
         } else {
             let title = if s.player.label.len() > 0u64 { s.player.label.clone() } else { source_name(s.player.app) }
-            if title.len() > 0u64 { v.text_box("playing_title", title, .Fill, .Hug, title_st) }
+            if title.len() > 0u64 { playing_title(s, title, width, mut v) }
         }
     }
     let label = if active { if s.player.state == "paused" { "Resume" } else { "Pause" } } else { "Play" }
     let toggle = if !active && selection is .Some(i) { Msg.LibraryContinue(i) } else { Msg.Toggle }
     let play_icon = if active && s.player.state != "paused" { "pause.fill" } else { "play.fill" }
-    v.row("transport", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, { mut v =>
-        v.space()
-        library_icon_button(mut v, "previous", "Replay or go back a sentence", "gobackward", 34.0, false, active, Msg.Previous)
-        library_icon_button(mut v, "toggle", label, play_icon, 44.0, true, active || selection is .Some, toggle)
-        library_icon_button(mut v, "next", "Next sentence", "goforward", 34.0, false, active, Msg.Next)
-        v.space()
+    v.row("transport", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, justify: .Center }, { mut v =>
+        library_icon_button(mut v, "previous", "Back 15 seconds", "gobackward.15", 38.0, false, active, Msg.Back15)
+        library_icon_button(mut v, "toggle", label, play_icon, 50.0, true, active || selection is .Some, toggle)
+        library_icon_button(mut v, "next", "Forward 15 seconds", "goforward.15", 38.0, false, active, Msg.Forward15)
     })
 }
 
@@ -2656,8 +2695,8 @@ fn library_browse_title(browse: LibraryBrowse) -> str {
 
 fn library_browse_toolbar(s: State, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
-    let title_st = v.style(ui.Style { font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    v.row("library_top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+    let title_st = v.style(ui.Style { font: ui.Font.sized(LIBRARY_HEADING_PT, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    v.row("library_top", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: 8.0 }, { mut v =>
         v.text_box("title", library_browse_title(s.library_browse), .Fill, .Hug, title_st)
         library_icon_button(mut v, "add_to_library", "Add to Library", "plus", 36.0, true, true, Msg.ImportBook)
     })
@@ -2667,7 +2706,9 @@ fn library_browse_toolbar(s: State, mut v: ui.View<Msg>) {
     ui.kit.segments(mut v, "status_filter", filters, s.library_filter, 242.0, .Dark, |i| Msg.LibraryFilter(i))
     if !(s.library_browse is .Recent) {
         let sorts: [str] = ["Sort: Last Played", "Sort: Recently Added", "Sort: Title"]
-        ui.kit.select(mut v, "sort_picker", "Sort", sorts, .Some(s.library_sort), s.library_sort_open, .Dark, Msg.LibrarySortMenu, |i| Msg.LibrarySort(i))
+        v.stack("sort_slot", ui.Box { w: .Fill, h: .Fixed(34.0) }, { mut v =>
+            ui.kit.select(mut v, "sort_picker", "Sort", sorts, .Some(s.library_sort), s.library_sort_open, .Dark, Msg.LibrarySortMenu, |i| Msg.LibrarySort(i))
+        })
     }
 }
 
@@ -2707,10 +2748,8 @@ fn page_library_list(s: State, mut v: ui.View<Msg>) {
 
 fn library_overview(s: State, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
-    let title_st = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    v.text("heading", "Your Library", title_st)
     if s.library.len() == 0u64 {
         v.text_box("empty", "Add a book or document to listen and browse its chapters here.", .Fill, .Hug, muted_st)
         return
@@ -2745,20 +2784,16 @@ fn library_overview(s: State, mut v: ui.View<Msg>) {
     })
 }
 
-fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View<Msg>) {
+fn page_library_book(s: State, index: u64, item: LibraryItemView, compact: bool, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let heading_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let name_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
 
-    v.row("book_nav", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+    if compact {
         ui.kit.button(mut v, "library_back", "‹ Browse", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryBack)
-        v.space()
-        let label = if item.favorite { "Remove Favorite" } else { "Add Favorite" }
-        let symbol = if item.favorite { "star.fill" } else { "star" }
-        library_icon_button(mut v, "favorite", label, symbol, 36.0, false, true, Msg.LibraryFavorite(index, !item.favorite))
-    })
+    }
 
     let active = library_item_active(s, item)
     let author_part = if item.author.len() > 0u64 { "${item.author} · " } else { "" }
@@ -2770,7 +2805,12 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View
         else { "Not started" }
     let position = if item.finished { item.total_chunks } else { item.progress_chunks }
     card(.Dark, mut v, "book_hero", |mut v| {
-        v.text_box("title", item.title, .Fill, .Hug, title_st)
+        v.row("book_heading", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+            v.text_box("title", item.title, .Fill, .Hug, title_st)
+            let label = if item.favorite { "Remove Favorite" } else { "Add Favorite" }
+            let symbol = if item.favorite { "star.fill" } else { "star" }
+            library_icon_button(mut v, "favorite", label, symbol, 36.0, false, true, Msg.LibraryFavorite(index, !item.favorite))
+        })
         v.text("meta", meta, muted_st)
         v.text("book_position", "Book position · ${position} of ${item.total_chunks} sentences · ${library_progress_percent_view(item)}% · ${status}", muted_st)
         ui.kit.progress_bar(mut v, "book_hero_progress", library_progress_fraction(item), 0.0, .Dark)
@@ -3665,15 +3705,25 @@ fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+const LIBRARY_HEADING_PT: f32 = 21.0
+const LIBRARY_SIDEBAR_GUTTER: f32 = 16.0
+
+fn library_marquee_id() -> ui.Id {
+    ui.key("library_root").child("sidebar").child("sidebar_content").child("playing_marquee")
+}
+
 fn draw_library_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
-    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 16.0, top: 32.0, right: 16.0, bottom: 18.0 } })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: LIBRARY_SIDEBAR_GUTTER, top: 32.0, right: LIBRARY_SIDEBAR_GUTTER, bottom: 18.0 } })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(LIBRARY_HEADING_PT, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     v.col("sidebar", ui.Box { w: .Fixed(width), h: .Fill, gap: 12.0, style: side_st }, { mut v =>
         v.text_box("brand", "Talk to Me", .Fill, .Hug, brand_st)
+        v.spacer("brand_gap", .Fill, .Fixed(12.0))
         v.scroll("sidebar_content", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }, { mut v =>
-            library_transport(s, mut v)
+            library_transport(s, width - LIBRARY_SIDEBAR_GUTTER * 2.0, mut v)
+            v.spacer("transport_gap", .Fill, .Fixed(9.0))
             ui.kit.divider_h(mut v, "nav_divider", .Dark)
+            v.spacer("navigation_gap", .Fill, .Fixed(7.0))
             let destinations: [LibraryBrowse] = [.All, .Favorites, .Recent]
             for i in 0..destinations.len {
                 let destination = destinations[i]
@@ -3728,7 +3778,7 @@ fn draw_library_view(s: State, mut v: ui.View<Msg>) {
                         if selected is .Some(i) {
                             let item = s.library[i]
                             v.scroll("book_${item.id}", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: drawer_st }, { mut v =>
-                                page_library_book(s, i, item, mut v)
+                                page_library_book(s, i, item, compact, mut v)
                             })
                         } else {
                             v.scroll("overview", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }, { mut v =>
@@ -3843,6 +3893,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, Msg.LibraryFocusSearch) // ⌘F
     }
     if s.page is .Library {
+        if s.library_sort_open { v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.LibrarySortMenu) }
         draw_library_view(s, mut v)
     } else if s.page is .Home {
         draw_playback_view(s, mut v)
@@ -4021,7 +4072,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Stop => s.pending = .Some(.Stop)
         .Skip => s.pending = .Some(.Skip)
         .Next => s.pending = .Some(.Next)
-        .Previous => s.pending = .Some(.Previous)
+        .Back15 => s.pending = .Some(.Back15)
+        .Forward15 => s.pending = .Some(.Forward15)
         .ReadClipboard => s.pending = .Some(.ReadClipboard)
         .OpenFile => s.pending = .Some(.OpenFile)
         .ImportBook => s.pending = .Some(.ImportBook)
@@ -4203,6 +4255,7 @@ pub fn main() -> u8 {
         }
 
         let _ = Bridge.btm_platform_init()
+        state.reduce_motion = Bridge.btm_reduce_motion()
         let sh = ui.Window.open(1040.0, 720.0, "Talk to Me", .Dark, ui.SurfaceMode.Standard { start_hidden: true })
         if !sh.is_open() {
             talk_host.app_flush_exit(state.host)
@@ -4237,6 +4290,7 @@ pub fn main() -> u8 {
         let status_dim = -1i32
         let status_menu_json = ""
         let open = true
+        let marquee_frame = 0u64
 
         while open {
             // Drain and re-arm the event wake pipe registered with the UI poll below.
@@ -4352,6 +4406,10 @@ pub fn main() -> u8 {
             }
 
             if state.window_visible {
+                if now >= marquee_frame && w.slab.shown.find(library_marquee_id()) is .Some {
+                    marquee_frame = now + 33_000_000u64
+                    w.invalidate()
+                }
                 let kind = w.step_with(state, mut sh, text, draw)
                 if !(kind is ui.engine.FrameKind.Idle) {
                     let _ = sh.present(mut w, kind, w.wants_frame())
@@ -4365,6 +4423,9 @@ pub fn main() -> u8 {
             }
             let poll_now = std.perf.now_ns()
             let wait_ms = if (state.window_visible && w.wants_frame()) || (panel_sh.is_open() && panel_was_visible && panel_w.wants_frame()) { 16u64 } else { 60_000u64 }
+            let wait_ms = if state.window_visible && w.slab.shown.find(library_marquee_id()) is .Some {
+                min_u64(wait_ms, ms_until(marquee_frame, poll_now))
+            } else { wait_ms }
             let wait_timer = if state.speed_dirty {
                 let speed_left = ms_until(state.speed_commit_ns, poll_now)
                 min_u64(wait_ms, if speed_left == 0u64 { 1u64 } else { speed_left })

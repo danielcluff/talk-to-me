@@ -25,6 +25,26 @@ test "Library selection opens book detail and keeps playback available" {
         let .Some(row) = scene.slab.shown.find(row_id) else { assert false; return }
         let rect = scene.slab.shown.presented[row]
         assert rect.w > 0.0 && rect.h > 0.0
+        let picker = browser.child("sort_slot").child("sort_picker")
+        let trigger = picker.child("trigger").child("action")
+        let .Some(sort) = scene.slab.shown.find(trigger) else { assert false; return }
+        let sort_rect = scene.slab.shown.presented[sort]
+        let sort_x = sort_rect.x + sort_rect.w * 0.5
+        let sort_y = sort_rect.y + sort_rect.h * 0.5
+        scene.input_with(mut state, .Down { x: sort_x, y: sort_y }, draw, on)
+        scene.input_with(mut state, .Up { x: sort_x, y: sort_y }, draw, on)
+        let _ = scene.step_with(state, mut sh, text, draw)
+        assert state.library_sort_open
+        let .Some(row_after) = scene.slab.shown.find(row_id) else { assert false; return }
+        assert scene.slab.shown.presented[row_after].y == rect.y
+        let .Some(option) = scene.slab.shown.find(picker.child("menu").index(2u64).child("item")) else { assert false; return }
+        let option_rect = scene.slab.shown.presented[option]
+        let option_x = option_rect.x + option_rect.w * 0.5
+        let option_y = option_rect.y + option_rect.h * 0.5
+        scene.input_with(mut state, .Down { x: option_x, y: option_y }, draw, on)
+        scene.input_with(mut state, .Up { x: option_x, y: option_y }, draw, on)
+        assert state.library_sort == 2u64 && !state.library_sort_open
+        let _ = scene.step_with(state, mut sh, text, draw)
         let x = rect.x + rect.w * 0.5
         let y = rect.y + rect.h * 0.5
         scene.input_with(mut state, .Down { x, y }, draw, on)
@@ -32,7 +52,10 @@ test "Library selection opens book detail and keeps playback available" {
         assert state.library_open_id == "b1"
         assert state.pending is .None
         let _ = scene.step_with(state, mut sh, text, draw)
-        assert scene.slab.shown.find(detail.child("book_b1").child("toc")) is .Some
+        let book_detail = detail.child("book_b1")
+        assert scene.slab.shown.find(book_detail.child("toc")) is .Some
+        assert (scene.slab.shown.find(book_detail.child("library_back")) is .Some) == (i != 0u64)
+        assert scene.slab.shown.find(book_detail.child("book_hero").child("book_heading").child("favorite").child("action")) is .Some
         assert scene.slab.shown.find(root.child("sidebar").child("sidebar_content").child("transport").child("toggle").child("action")) is .Some
         assert (scene.slab.shown.find(row_id) is .Some) == (i == 0u64)
         scene.input_with(mut state, .Key { key: .Char { ch: 102u32 }, mods: ui.Mods { cmd: true } }, draw, on)

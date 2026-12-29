@@ -3749,6 +3749,25 @@ fn library_marquee_id() -> ui.Id {
     ui.key("library_root").child("sidebar").child("sidebar_content").child("playing_marquee")
 }
 
+fn library_browser_id() -> ui.Id {
+    ui.key("library_root").child("workspace").child("panes").child("browser")
+}
+
+fn dismiss_library_sort_on_press(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.HostEvent) {
+    if !(s.page is .Library) || !s.library_sort_open || event.kind != ui.engine.EV_DOWN { return }
+    let .Some(ui.Input.Down { x, y }) = event.input(0.0, 0.0) else { return }
+    let shown = scene.slab.shown
+    let .Some(window) = shown.find(ui.key("library_root")) else { return }
+    if !shown.presented[window].contains(x, y) { return }
+    let picker = library_browser_id().child("sort_slot").child("sort_picker")
+    if shown.find(picker.child("trigger").child("action")) is .Some(trigger) && shown.presented[trigger].contains(x, y) { return }
+    if shown.find(picker.child("menu")) is .Some(menu) && shown.presented[menu].contains(x, y) { return }
+
+    // Let the same press continue to the control beneath it, if there is one.
+    s.library_sort_open = false
+    scene.invalidate()
+}
+
 fn draw_library_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
     let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: LIBRARY_SIDEBAR_GUTTER, top: 32.0, right: LIBRARY_SIDEBAR_GUTTER, bottom: 18.0 } })
@@ -4153,7 +4172,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.page = .Library
             s.library_open_id = ""
             s.library_sort_open = false
-            let target = ui.Id.root().child("library_root").child("workspace").child("panes").child("browser").child("query")
+            let target = library_browser_id().child("query")
             cmds.focus(target)
             s.pending = .None
         }
@@ -4492,6 +4511,7 @@ pub fn main() -> u8 {
                     continue
                 }
                 if state.window_visible {
+                    dismiss_library_sort_on_press(mut state, mut w, hev)
                     if !sh.route_event_with(hev, mut w, mut state, draw, on) {
                         keep_open = false
                         break

@@ -41,10 +41,29 @@ test "Library selection opens book detail and keeps playback available" {
         let option_rect = scene.slab.shown.presented[option]
         let option_x = option_rect.x + option_rect.w * 0.5
         let option_y = option_rect.y + option_rect.h * 0.5
+        dismiss_library_sort_on_press(mut state, mut scene, ui.engine.HostEvent {
+            kind: ui.engine.EV_DOWN, mods: 0u32, t_ns: 0u64, a: (option_x * 16.0).to_i32(), b: (option_y * 16.0).to_i32()
+        })
+        assert state.library_sort_open
         scene.input_with(mut state, .Down { x: option_x, y: option_y }, draw, on)
         scene.input_with(mut state, .Up { x: option_x, y: option_y }, draw, on)
         assert state.library_sort == 2u64 && !state.library_sort_open
         let _ = scene.step_with(state, mut sh, text, draw)
+        scene.input_with(mut state, .Down { x: sort_x, y: sort_y }, draw, on)
+        scene.input_with(mut state, .Up { x: sort_x, y: sort_y }, draw, on)
+        let _ = scene.step_with(state, mut sh, text, draw)
+        assert state.library_sort_open
+        dismiss_library_sort_on_press(mut state, mut scene, ui.engine.HostEvent {
+            kind: ui.engine.EV_DOWN, mods: 0u32, t_ns: 0u64, a: -16i32, b: 680i32 * 16i32
+        })
+        assert state.library_sort_open
+        let blank_x = widths[i] - 24.0
+        dismiss_library_sort_on_press(mut state, mut scene, ui.engine.HostEvent {
+            kind: ui.engine.EV_DOWN, mods: 0u32, t_ns: 0u64, a: (blank_x * 16.0).to_i32(), b: 680i32 * 16i32
+        })
+        assert !state.library_sort_open && state.library_sort == 2u64
+        let _ = scene.step_with(state, mut sh, text, draw)
+        assert scene.slab.shown.find(picker.child("menu")) is .None
         let x = rect.x + rect.w * 0.5
         let y = rect.y + rect.h * 0.5
         scene.input_with(mut state, .Down { x, y }, draw, on)

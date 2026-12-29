@@ -119,3 +119,45 @@ test "Library transport and navigation keep their positions across playback stat
         assert scene.slab.shown.presented[destination].y == nav_y
     }
 }
+
+test "Now Playing titles hold at each end and move without pointer input" {
+    let title = "The Longest Book Title in This Test and Several More Words"
+    let state = State {
+        host: talk_host.HostHandle { box_id: 0u64 },
+        player: PlayerState { state: "paused", app: "library", session: "b1" },
+        library: [LibraryItemView { id: "b1", title }],
+    }
+    let scene = ui.Scene.open<Msg>(256u64, 1040.0, 720.0)
+    scene.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let slot = ui.key("library_root").child("sidebar").child("sidebar_content").child("playing_title_slot")
+    let line = library_marquee_id().child("track").child("playing_title")
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let .Some(slot_index) = scene.slab.shown.find(slot) else { assert false; return }
+    let .Some(first) = scene.slab.shown.find(line) else { assert false; return }
+    let start_x = scene.slab.shown.presented[first].x
+    assert start_x == scene.slab.shown.presented[slot_index].x
+
+    state.playing_title_clock_ns = 1_999_000_000u64
+    scene.invalidate()
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let .Some(held) = scene.slab.shown.find(line) else { assert false; return }
+    assert scene.slab.shown.presented[held].x == start_x
+
+    state.playing_title_clock_ns = 3_000_000_000u64
+    scene.invalidate()
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let .Some(moved) = scene.slab.shown.find(line) else { assert false; return }
+    assert scene.slab.shown.presented[moved].x < start_x
+
+    assert playing_title_offset(50.0, 3_800_000_000u64) == 50.0
+    assert playing_title_offset(50.0, 5_500_000_000u64) == 50.0
+    assert playing_title_offset(50.0, 7_600_000_000u64) == 0.0
+
+    state.library[0u64].title = "A Short Book"
+    scene.invalidate()
+    let _ = scene.step_with(state, mut sh, text, draw)
+    assert scene.slab.shown.find(library_marquee_id()) is .None
+    assert scene.slab.shown.find(slot.child("playing_title")) is .Some
+}

@@ -668,6 +668,7 @@ priv struct State {
     drop_active: bool = false
     player: PlayerState = PlayerState {}
     playing_title_started_ns: u64 = 0u64
+    playing_title_clock_ns: u64 = 0u64
     reduce_motion: bool = false
     models: Vec<ModelInfo> = []
     voices: Vec<VoiceInfo> = []
@@ -2625,28 +2626,40 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
     })
 }
 
+fn playing_title_offset(overflow: f32, elapsed_ns: u64) -> f32 {
+    let travel_ms = overflow * 36.0
+    let hold_ms = 2000.0
+    let period_ms = (2.0 * (travel_ms + hold_ms)).to_u64()
+    let elapsed_ms = elapsed_ns / 1_000_000u64
+    let phase_ms = (elapsed_ms % period_ms).to_f32()
+    let outward = ((phase_ms - hold_ms) / travel_ms).clamp(0.0, 1.0)
+    let inward = ((phase_ms - 2.0 * hold_ms - travel_ms) / travel_ms).clamp(0.0, 1.0)
+    overflow * (outward - inward)
+}
+
 fn playing_title(s: State, title: str, width: f32, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
     let font = ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center)
-    let text_st = v.style(ui.Style { font, color: .Some(t.text) })
-    let text_width = v.measure_text(title, font) + 3.0
-    if s.reduce_motion || text_width <= width {
+    let text_width = v.measure_text(title, font)
+    if text_width <= width {
+        let text_st = v.style(ui.Style { font, color: .Some(t.text) })
         v.text_box("playing_title", title, .Fill, .Hug, text_st)
         return
     }
+
     let overflow = text_width - width
-    // Hold each end long enough to read, then slide back smoothly.
-    let travel_ms = overflow * 36.0
-    let period_ms = (2.0 * travel_ms + 2400.0).to_u64()
-    let elapsed_ms = v.now_ns.saturating_sub(s.playing_title_started_ns) / 1_000_000u64
-    let phase_ms = (elapsed_ms % period_ms).to_f32()
-    let outward = ((phase_ms - 1200.0) / travel_ms).clamp(0.0, 1.0)
-    let inward = ((phase_ms - 2400.0 - travel_ms) / travel_ms).clamp(0.0, 1.0)
-    let offset = overflow * (outward - inward)
+    let elapsed = s.playing_title_clock_ns.saturating_sub(s.playing_title_started_ns)
+    let offset = if s.reduce_motion { 0.0 } else { playing_title_offset(overflow, elapsed) }
+    let leading_font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+    let text_st = v.style(ui.Style { font: leading_font, color: .Some(t.text) })
+    // A little extra layout width prevents the final glyph from wrapping at a
+    // fractional measurement. Only the real text advance determines overflow.
+    let line_width = std.f32.ceil(text_width) + 1.0
     let clip = v.style(ui.Style { clip_children: true })
-    v.row("playing_marquee", ui.Box { w: .Fill, h: .Hug, style: clip }, { mut v =>
-        v.row("track", ui.Box { w: .Fixed(text_width - offset), h: .Hug, justify: .End }, { mut v =>
-            v.text_box("playing_title", title, .Fixed(text_width), .Hug, text_st)
+    let key = if s.reduce_motion { "playing_static_clip" } else { "playing_marquee" }
+    v.row(key, ui.Box { w: .Fill, h: .Hug, style: clip }, { mut v =>
+        v.row("track", ui.Box { w: .Fixed(line_width - offset), h: .Hug, justify: .End }, { mut v =>
+            v.text_box("playing_title", title, .Fixed(line_width), .Hug, text_st)
         })
     })
 }
@@ -4396,6 +4409,7 @@ pub fn main() -> u8 {
         let status_menu_json = ""
         let open = true
         let marquee_frame = 0u64
+        let library_was_visible = false
 
         while open {
             // Drain and re-arm the event wake pipe registered with the UI poll below.
@@ -4510,12 +4524,19 @@ pub fn main() -> u8 {
                 dock_visible = false
             }
 
+            let library_visible = state.window_visible && state.page is .Library
+            if library_visible && !library_was_visible {
+                state.playing_title_started_ns = now
+            }
+            library_was_visible = library_visible
             if state.window_visible {
+                // Poll timeouts do not advance the toolkit's input-event clock.
+                state.playing_title_clock_ns = now
                 if now >= marquee_frame && w.slab.shown.find(library_marquee_id()) is .Some {
                     marquee_frame = now + 33_000_000u64
                     w.invalidate()
                 }
-                let kind = w.step_with(state, mut sh, text, draw)
+                let kind = w.step_host_with(state, mut sh, draw)
                 if !(kind is ui.engine.FrameKind.Idle) {
                     let _ = sh.present(mut w, kind, w.wants_frame())
                 }

@@ -2605,7 +2605,7 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
         }
         let inset = (size - glyph_size) * 0.5
         let overlay = v.style(ui.Style { pad: ui.Insets.all(inset) })
-        let glyph_ink = if enabled || outlined { ink } else { ink.with_alpha(LIBRARY_ICON_MUTED_ALPHA) }
+        let glyph_ink = if enabled { ink } else { t.subtle }
         v.col("glyph", ui.Box { w: .Fill, h: .Fill, style: overlay }, { mut v =>
             v.decorative()
             if symbol == "star" || symbol == "star.fill" {

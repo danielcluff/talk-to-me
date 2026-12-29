@@ -16,7 +16,6 @@
 #import <Speech/Speech.h>
 
 #include <objc/runtime.h>
-#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -214,7 +213,7 @@ static BtmStatusController *g_status_controller = nil;
 static NSMenu *g_status_menu = nil;
 static NSImage *g_status_base = nil;
 static NSImage *g_status_listening = nil;
-enum { BTM_STATUS_FRAME_COUNT = 16 };
+enum { BTM_STATUS_BAR_COUNT = 6, BTM_STATUS_FRAME_COUNT = 192 };
 static NSImage *g_status_frames[BTM_STATUS_FRAME_COUNT] = {0};
 static NSTimer *g_status_timer = nil;
 static NSUInteger g_status_phase = 0;
@@ -254,20 +253,67 @@ static NSImage *btm_status_waveform(BOOL with_dot) {
     return out;
 }
 
+typedef struct {
+    NSUInteger frame;
+    CGFloat min_level;
+    CGFloat max_level;
+} BtmStatusKeyframe;
+
+// At 30 ms per frame, a burst rises in four frames and decays back to a
+// mid-level range. Two brief dips sit below that range.
+static const BtmStatusKeyframe btm_status_keyframes[] = {
+    {   2, 0.44, 0.94 }, {  14, 0.15, 0.38 },
+    {  18, 0.40, 0.82 }, {  38, 0.15, 0.38 },
+    {  42, 0.45, 0.98 }, {  60, 0.15, 0.38 },
+    {  64, 0.02, 0.07 }, {  68, 0.15, 0.38 },
+    {  72, 0.39, 0.72 }, {  82, 0.15, 0.38 },
+    {  86, 0.43, 0.88 }, { 104, 0.15, 0.38 },
+    { 108, 0.45, 0.96 }, { 128, 0.15, 0.38 },
+    { 132, 0.02, 0.07 }, { 136, 0.15, 0.38 },
+    { 140, 0.40, 0.81 }, { 160, 0.15, 0.38 },
+    { 164, 0.45, 0.98 }, { 174, 0.15, 0.38 },
+    { 178, 0.39, 0.75 }, { 190, 0.15, 0.38 },
+};
+
+static CGFloat btm_status_bar_target(BtmStatusKeyframe keyframe, NSUInteger bar) {
+    // Each bar gets a repeatable target within this keyframe's range.
+    uint32_t value = (uint32_t)(keyframe.frame * BTM_STATUS_BAR_COUNT + bar + 1);
+    value = (value ^ (value >> 16)) * 0x45d9f3bu;
+    value = (value ^ (value >> 16)) * 0x45d9f3bu;
+    value ^= value >> 16;
+    const CGFloat sample = (CGFloat)(value & 0xffffu) / 65535.0;
+    return keyframe.min_level + (keyframe.max_level - keyframe.min_level) * sample;
+}
+
+static CGFloat btm_status_bar_level(NSUInteger phase, NSUInteger bar) {
+    const NSUInteger count = sizeof(btm_status_keyframes) / sizeof(btm_status_keyframes[0]);
+    // Stagger arrivals so adjacent bars have distinct timing.
+    phase = (phase + BTM_STATUS_FRAME_COUNT - bar % 3) % BTM_STATUS_FRAME_COUNT;
+    NSUInteger next = 0;
+    while (next < count && btm_status_keyframes[next].frame <= phase) next++;
+    const BtmStatusKeyframe from = btm_status_keyframes[(next + count - 1) % count];
+    const BtmStatusKeyframe to = btm_status_keyframes[next % count];
+    const NSUInteger elapsed = (phase + BTM_STATUS_FRAME_COUNT - from.frame) % BTM_STATUS_FRAME_COUNT;
+    const NSUInteger duration = (to.frame + BTM_STATUS_FRAME_COUNT - from.frame) % BTM_STATUS_FRAME_COUNT;
+    const CGFloat t = (CGFloat)elapsed / (CGFloat)duration;
+    // Smoothstep eases both ends and stays between these two fixed targets.
+    const CGFloat progress = t * t * (3.0 - 2.0 * t);
+    const CGFloat start = btm_status_bar_target(from, bar);
+    const CGFloat end = btm_status_bar_target(to, bar);
+    return start + (end - start) * progress;
+}
+
 static NSImage *btm_status_animated_frame(NSUInteger phase) {
-    static const CGFloat xs[6] = { 2.125, 5.0, 7.875, 10.75, 13.625, 16.625 };
-    static const CGFloat hs[6] = { 4.625, 11.625, 17.875, 9.375, 14.375, 6.25 };
-    static const CGFloat ws[6] = { 1.5, 1.5, 1.625, 1.625, 1.625, 1.5 };
+    static const CGFloat xs[BTM_STATUS_BAR_COUNT] = { 2.125, 5.0, 7.875, 10.75, 13.625, 16.625 };
+    static const CGFloat hs[BTM_STATUS_BAR_COUNT] = { 4.625, 11.625, 17.875, 9.375, 14.375, 6.25 };
+    static const CGFloat ws[BTM_STATUS_BAR_COUNT] = { 1.5, 1.5, 1.625, 1.625, 1.625, 1.5 };
     NSImage *out = [NSImage imageWithSize:NSMakeSize(21.0, 21.0) flipped:NO drawingHandler:^BOOL(NSRect rect) {
         (void)rect;
         [NSColor.blackColor setFill];
-        const double t = ((double)phase / (double)BTM_STATUS_FRAME_COUNT) * 2.0 * M_PI;
-        // One shared pulse for every spike: all bars expand and contract
-        // together, keeping the waveform silhouette and timing in sync.
-        const double energy = 0.5 + 0.5 * sin(t * 2.0);
-        const CGFloat factor = (CGFloat)(0.46 + 0.54 * energy);
-        for (int i = 0; i < 6; i++) {
-            const CGFloat h = hs[i] * factor;
+        for (NSUInteger i = 0; i < BTM_STATUS_BAR_COUNT; i++) {
+            const CGFloat min_height = ws[i] + 0.055 * hs[i];
+            const CGFloat level = btm_status_bar_level(phase, i);
+            const CGFloat h = min_height + (hs[i] - min_height) * level;
             const CGFloat y = 10.5 - h * 0.5;
             const CGFloat r = ws[i] * 0.5;
             NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(xs[i], y, ws[i], h)
@@ -290,7 +336,7 @@ static void btm_status_ensure_frames(void) {
 
 static void btm_status_start_timer(void) {
     if (g_status_timer) return;
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.06 repeats:YES block:^(NSTimer *t) {
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
         (void)t;
         if (!g_status_item || g_status_mode != 1u) return;
         g_status_phase = (g_status_phase + 1u) % BTM_STATUS_FRAME_COUNT;
@@ -305,6 +351,7 @@ static void btm_status_stop_timer(void) {
     if (!g_status_timer) return;
     [g_status_timer invalidate];
     g_status_timer = nil;
+    g_status_phase = 0;
 }
 
 static void btm_status_apply(void) {

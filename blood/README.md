@@ -87,11 +87,6 @@ cd blood && blood test .
   removed. A Now Playing strip and book-detail transport keep pause/resume,
   stop, skip and next controls visible. Re-importing the same file preserves
   its saved position.
-- **Playback** view: a focused utility view opened from Library’s top bar
-  with its own back button, showing live status, progress, pause/resume, stop,
-  skip, next chunk, read clipboard, open a Markdown/text/`.env` file, read the
-  current selection, speak typed text, read the last full briefing report,
-  queued-job removal, and briefing yes/no answers with a listening indicator.
 - **Settings** view: a separate full-window view reached from Library’s
   **Settings…** button or the status menu, with a **‹ Library** back button
   and its own sidebar (General, Models, Voices, Sources, Briefing, Dictionary,
@@ -99,9 +94,9 @@ cd blood && blood test .
 - **Menu bar status item** (native `NSStatusItem`, `LSUIElement` app): the
   waveform icon, with the listening dot during the briefing answer window.
   The app launches tray-only: the main window is created hidden and not
-  rendered until **Open Library** or **Settings…** is chosen; clicking the
+  rendered until **Library** or **Settings** is chosen; clicking the
   status item opens a native drop-down menu with live status, playback
-  controls, read actions, queue management, Open Library, Settings… and Quit.
+  controls, read actions, queue management, Library, Settings and Quit.
   Closing the main window hides it and keeps the app in the menu bar; Quit is
   in the menu and Settings sidebar.
   It stays an accessory app (no Dock icon or Cmd-Tab entry) while its windows

@@ -404,30 +404,10 @@ priv struct IntegrationStatuses {
 // ---------------------------------------------------------------- app state
 
 @derive(Copy, Eq)
-priv enum Page { Home, Library, General, Models, Voices, Sources, Briefing, Dictionary, History, Shortcuts, Permissions, About }
-
-const PAGE_COUNT: u64 = 12u64
-
-fn page_at(i: u64) -> Page {
-    match i {
-        0u64 => .Home
-        1u64 => .Library
-        2u64 => .General
-        3u64 => .Models
-        4u64 => .Voices
-        5u64 => .Sources
-        6u64 => .Briefing
-        7u64 => .Dictionary
-        8u64 => .History
-        9u64 => .Shortcuts
-        10u64 => .Permissions
-        _ => .About
-    }
-}
+priv enum Page { Library, General, Models, Voices, Sources, Briefing, Dictionary, History, Shortcuts, Permissions, About }
 
 fn page_title(p: Page) -> str {
     match p {
-        .Home => "Playback"
         .Library => "Library"
         .General => "General"
         .Models => "Models"
@@ -444,7 +424,6 @@ fn page_title(p: Page) -> str {
 
 fn page_key(p: Page) -> str {
     match p {
-        .Home => "nav_home"
         .Library => "nav_library"
         .General => "nav_general"
         .Models => "nav_models"
@@ -475,7 +454,6 @@ priv enum Action {
     LibraryReadSection(u64, u64, bool)
     LibraryRemove(u64)
     LibraryFavorite(u64, bool)
-    SpeakText
     VoicesRefresh
     ModelsFolder
     Refresh
@@ -567,8 +545,6 @@ priv enum Msg {
     LibraryClearFilters
     DismissImportResult
     LibraryBack
-    SpeakText
-    SayEdit(ui.FieldChange)
     Refresh
     CodeBlocks(u64)
     Tables(u64)
@@ -587,7 +563,6 @@ priv enum Msg {
     ShowModelsFolder
     VoiceUse(u64)
     VoicePreview(u64)
-    RemoveJob(u64)
     ReplayJob(u64)
     CopyJob(u64)
     ClearHistory
@@ -690,7 +665,6 @@ priv struct State {
     pending_pair_code: str = ""
     start_error: str = ""
     notice: str = ""
-    say_text: ui.TextField = ui.TextField {}
     dict_from: ui.TextField = ui.TextField {}
     dict_to: ui.TextField = ui.TextField {}
     dict_case: bool = false
@@ -1612,14 +1586,6 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
                 s.notice = "Clipboard has no text."
             }
         }
-        .SpeakText => {
-            if s.say_text.value.len() > 0u64 {
-                let txt = s.say_text.value.clone()
-                speak_text(txt, .None, "menu", mut s, mut buf)
-                s.say_text = ui.TextField {}
-                refresh_player(mut s, mut buf)
-            }
-        }
         .OpenFile => {
             let exts: Vec<str> = ["md", "markdown", "txt", "text", "env"]
             let picked = try { ui.desktop.open_files(ui.desktop.OpenFileOptions {
@@ -2115,11 +2081,6 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         }
         .PageEntered(p) => {
             match p {
-                .Home => {
-                    refresh_player(mut s, mut buf)
-                    refresh_jobs(mut s, mut buf)
-                    refresh_briefing(mut s, mut buf)
-                }
                 .Library => refresh_library(mut s, mut buf)
                 .General => {
                     refresh_settings(mut s, mut buf)
@@ -2290,8 +2251,7 @@ fn build_status_menu(s: State) -> str {
     items.push(StatusMenuItem { label: "Queue (${queued.len()})", children: children })
 
     items.push(StatusMenuItem { separator: true })
-    items.push(StatusMenuItem { label: "Open Library", action: "library" })
-    items.push(StatusMenuItem { label: "Open Playback", action: "playback" })
+    items.push(StatusMenuItem { label: "Library", action: "library" })
     items.push(StatusMenuItem { label: "Settings", action: "settings" })
     items.push(StatusMenuItem { label: "Quit Talk to Me", action: "quit" })
     std.json.encode(StatusMenuModel { items: items })
@@ -2320,95 +2280,6 @@ fn stepper(mut v: ui.View<Msg>, key: str, label: str, value: str, move dec: Msg,
 
 fn card(theme: ui.tokens.Theme, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
     ui.kit.card(mut v, key, 16.0, 10.0, 12.0, theme, body)
-}
-
-fn page_home(s: State, mut v: ui.View<Msg>) {
-    let t = talktome.theme.palette()
-    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
-    let big_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_MEDIUM), color: .Some(t.text) })
-
-    v.text("title", "Playback", title_st)
-    v.text("subtitle", "Local text-to-speech for your apps and agents. Everything runs on this Mac.", muted_st)
-
-    if s.start_error.len() > 0u64 {
-        card(.Dark, mut v, "start_error", |mut v| {
-            let err_st = v.style(ui.Style { color: .Some(ui.Color.srgb(255u8, 110u8, 110u8, 1.0)) })
-            v.text("err", s.start_error, err_st)
-        })
-    }
-    if s.awaiting_answer {
-        card(.Dark, mut v, "answer", |mut v| {
-            v.text("q", "Want the full report?", big_st)
-            let hint = if s.listening { "Listening for yes or no… You can also answer below or press ⌥⇧R." } else { "Answer here, press ⌥⇧R, or use Yes and No." }
-            v.text("hint", hint, muted_st)
-            v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-                ui.kit.button(mut v, "yes", "Yes, Read It", ui.kit.ButtonStyle { kind: .Primary }, .Dark, Msg.Answer(true))
-                ui.kit.button(mut v, "no", "No", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.Answer(false))
-                v.space()
-                if s.settings.briefing.enabled {
-                    ui.kit.button(mut v, "last", "Read Last Full Report", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, Msg.LastReport)
-                }
-            })
-        })
-    }
-
-    card(.Dark, mut v, "now", |mut v| {
-        v.text("status", state_summary(s), big_st)
-        let pct: f32 = if s.player.count > 0u64 {
-            ((s.player.index + 1u64).to_f32() / s.player.count.to_f32()).clamp(0.0, 1.0)
-        } else { 0.0 }
-        ui.kit.progress_bar(mut v, "progress", pct, 0.0, .Dark)
-        let detail = if player_active(s) {
-            "Chunk ${s.player.index + 1u64} of ${s.player.count} · ${s.player.queued} queued"
-        } else { "${s.player.queued} queued" }
-        v.text("detail", detail, muted_st)
-        v.row("transport", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
-            ui.kit.button(mut v, "toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, disabled: !player_active(s) }, .Dark, Msg.Toggle)
-            ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, disabled: !player_active(s) }, .Dark, Msg.Stop)
-            ui.kit.button(mut v, "skip", "Skip Item", ui.kit.ButtonStyle { kind: .Secondary, disabled: !player_active(s) }, .Dark, Msg.Skip)
-            ui.kit.button(mut v, "next", "Next Sentence", ui.kit.ButtonStyle { kind: .Secondary, disabled: !player_active(s) }, .Dark, Msg.Next)
-        })
-    })
-
-    card(.Dark, mut v, "speak", |mut v| {
-        v.text("heading", "Read something", big_st)
-        v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            ui.kit.button(mut v, "selection", "Read Selection", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.ReadSelection)
-            ui.kit.button(mut v, "clipboard", "Read Clipboard", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.ReadClipboard)
-            ui.kit.button(mut v, "file", "Open File…", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.OpenFile)
-        })
-        v.row("say_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            ui.kit.field(mut v, "say", "Type something to read", s.say_text, .Dark, |move c| Msg.SayEdit(move c))
-            ui.kit.button(mut v, "speak", "Speak", ui.kit.ButtonStyle { kind: .Secondary, disabled: s.say_text.value.len() == 0u64 }, .Dark, Msg.SpeakText)
-        })
-    })
-
-    let queued = s.jobs.filter { j => j.state == "queued" }
-    card(.Dark, mut v, "queue", |mut v| {
-        v.text("heading", "Queue (${queued.len()})", big_st)
-        if queued.len() == 0u64 {
-            v.text("empty", "Nothing queued.", muted_st)
-        } else {
-            for i in 0..queued.len() {
-                let j = queued[i]
-                v.row_ix(i, ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0 }, { mut v =>
-                    let who = source_name(j.app)
-                    let name = if who.len() > 0u64 { "${who}: ${j.preview}" } else { j.preview }
-                    let row_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-                    v.text("name", name, row_st)
-                    v.space()
-                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.RemoveJob(j.id))
-                })
-            }
-        }
-    })
-
-    if s.notice.len() > 0u64 {
-        let notice_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
-        v.text("notice", s.notice, notice_st)
-    }
 }
 
 fn library_format_label(fmt: str) -> str {
@@ -3910,32 +3781,6 @@ fn draw_library_view(s: State, mut v: ui.View<Msg>) {
     })
 }
 
-fn draw_playback_view(s: State, mut v: ui.View<Msg>) {
-    let t = talktome.theme.palette()
-    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
-    let bar_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 12.0 } })
-    let body_st = v.style(ui.Style { pad: ui.Insets.all(24.0) })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-
-    v.col("playback_root", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
-        v.row("playback_bar", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, style: bar_st }, { mut v =>
-            ui.kit.button(mut v, "playback_back", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Library))
-            v.text("playback_brand", "Talk to Me", brand_st)
-            v.space()
-            ui.kit.button(mut v, "playback_settings", "Settings", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.General))
-        })
-        ui.kit.divider_h(mut v, "playback_divider", .Dark)
-        v.col("playback_body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: body_st }, { mut v =>
-            pair_prompt_card(s, mut v)
-            if s.drop_active { drop_banner(mut v) }
-            import_feedback(s, mut v)
-            v.scroll("playback_content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
-                page_home(s, mut v)
-            })
-        })
-    })
-}
-
 fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
     let root_st = v.style(ui.Style { bg: .Some(t.bg) })
@@ -3979,7 +3824,6 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
             import_feedback(s, mut v)
             v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
                 match s.page {
-                    .Home => page_home(s, mut v)
                     .Library => page_library_list(s, mut v)
                     .General => page_general(s, mut v)
                     .Models => page_models(s, mut v)
@@ -4013,8 +3857,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     if s.page is .Library {
         if s.library_sort_open { v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.LibrarySortMenu) }
         draw_library_view(s, mut v)
-    } else if s.page is .Home {
-        draw_playback_view(s, mut v)
     } else {
         draw_settings_view(s, mut v)
     }
@@ -4127,11 +3969,6 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
             s.window_visible = true
             s.page = .Library
             s.pending = .Some(.PageEntered(.Library))
-        } else if ev.action == "playback" {
-            s.panel_visible = false
-            s.window_visible = true
-            s.page = .Home
-            s.pending = .Some(.PageEntered(.Home))
         } else if ev.action == "settings" {
             s.panel_visible = false
             s.window_visible = true
@@ -4248,8 +4085,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.pending = .None
         }
         .DismissImportResult => { s.import_result = ""; s.import_errors = []; s.pending = .None }
-        .SpeakText => s.pending = .Some(.SpeakText)
-        .SayEdit(c) => { let _ = s.say_text.apply_change(c); s.pending = .None }
         .CodeBlocks(i) => s.pending = .Some(.PatchCodeBlocks(i))
         .Tables(i) => s.pending = .Some(.PatchTables(i))
         .EndNotice(v) => s.pending = .Some(.PatchEndNotice(v))
@@ -4267,7 +4102,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ShowModelsFolder => s.pending = .Some(.ModelsFolder)
         .VoiceUse(i) => s.pending = .Some(.VoiceUse(i))
         .VoicePreview(i) => s.pending = .Some(.VoicePreview(i))
-        .RemoveJob(id) => s.pending = .Some(.RemoveJob(id))
         .ReplayJob(id) => s.pending = .Some(.ReplayJob(id))
         .CopyJob(id) => s.pending = .Some(.CopyJob(id))
         .ClearHistory => { s.confirm_clear_history = true; s.pending = .None }

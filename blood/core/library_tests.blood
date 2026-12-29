@@ -1,0 +1,101 @@
+namespace talk_core
+
+test "library markdown sections and length split" {
+    let md = "# Book Title\n\nOpening line.\n\n## One\n\nFirst paragraph. Second sentence.\n\n## Two\n\nThird sentence."
+    let book = parse_markdown_book("fallback.md", md)
+    assert book.title == "Book Title"
+    assert book.format == "markdown"
+    assert book.sections.len() == 3u64
+    assert book.sections[0u64].title == "Book Title"
+    assert book.sections[0u64].chunks.len() == 2u64
+    assert book.sections[1u64].title == "One"
+    assert book.sections[2u64].title == "Two"
+    assert book.sections[1u64].chunks.len() == 3u64
+    assert book.sections[1u64].chunks[0u64] == "One."
+    assert book.sections[1u64].chunks[1u64] == "First paragraph."
+    assert book.sections[1u64].chunks[2u64] == "Second sentence."
+
+    let many = std.text.repeat("Sentence one is here. ", 120u64)
+    let long_book = parse_markdown_book("Long", many)
+    assert long_book.sections.len() > 1u64
+    assert long_book.sections[0u64].title == "Long (part 1)"
+    assert long_book.sections[1u64].title == "Long (part 2)"
+}
+
+test "library text sections and progress resume context" {
+    let text = "First sentence. Second sentence. Third sentence. Fourth sentence."
+    let book = parse_text_book("Notes", text)
+    assert book.sections.len() == 1u64
+    assert book.sections[0u64].title == "Notes"
+    assert book.sections[0u64].chunks.len() == 4u64
+    let item = LibraryItem {
+        title: "Notes",
+        sections: book.sections,
+        progress_chunks: 4u64,
+    }
+    assert library_item_total_chunks(item) == 4u64
+    assert library_progress_percent(item) == 100u64
+    assert library_resume_chunk(item) == 2u64
+    let unstarted = LibraryItem { sections: item.sections.clone(), progress_chunks: 0u64 }
+    assert library_resume_chunk(unstarted) == 0u64
+    let finished = LibraryItem { sections: item.sections.clone(), progress_chunks: 4u64, finished: true }
+    assert library_resume_chunk(finished) == 0u64
+}
+
+test "library epub xml helpers" {
+    assert decode_entities("A &amp; B &lt;c&gt; &#8212; &#x2014; &nbsp; done") == "A & B <c> — —   done"
+    let container = "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>"
+    assert epub_rootfile(container) == .Some("OEBPS/content.opf")
+    let opf = """
+    <package><metadata><dc:title>The Test Book</dc:title><dc:creator>Ada Writer</dc:creator></metadata>
+    <manifest>
+      <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+      <item id="c1" href="text/chapter1.xhtml" media-type="application/xhtml+xml"/>
+      <item id="c2" href="text/chapter2.xhtml" media-type="application/xhtml+xml"/>
+      <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    </manifest>
+    <spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/></spine></package>
+    """
+    let pkg = match epub_parse_opf("OEBPS/content.opf", opf) {
+        .Some(v) => v,
+        .None => { assert false; EpubPackage { title: "", author: "", spine: Vec.new<str>() } }
+    }
+    assert pkg.title == "The Test Book"
+    assert pkg.author == "Ada Writer"
+    assert pkg.spine.len() == 2u64
+    assert pkg.spine[0u64] == "OEBPS/text/chapter1.xhtml"
+    assert pkg.nav == .Some("OEBPS/nav.xhtml")
+    assert pkg.toc == .Some("OEBPS/toc.ncx")
+    assert epub_resolve_path("OEBPS/text", "../images/./a%20b.png#frag") == "OEBPS/images/a b.png"
+
+    let nav = "<nav epub:type=\"toc\"><ol><li><a href=\"text/chapter1.xhtml\">Chapter One</a></li><li><a href=\"text/chapter2.xhtml#s\">Chapter Two</a></li></ol></nav>"
+    let entries = epub_parse_nav("OEBPS/nav.xhtml", nav)
+    assert entries.len() == 2u64
+    assert epub_toc_title(entries, "OEBPS/text/chapter1.xhtml") == "Chapter One"
+    assert epub_toc_title(entries, "OEBPS/text/chapter2.xhtml") == "Chapter Two"
+
+    let ncx = "<ncx><navMap><navPoint><navLabel><text>One</text></navLabel><content src=\"text/chapter1.xhtml\"/></navPoint><navPoint><navLabel><text>Two</text></navLabel><content src=\"text/chapter2.xhtml\"/></navPoint></navMap></ncx>"
+    let ncx_entries = epub_parse_ncx("OEBPS/toc.ncx", ncx)
+    assert ncx_entries.len() == 2u64
+    assert epub_toc_title(ncx_entries, "OEBPS/text/chapter1.xhtml") == "One"
+    assert epub_toc_title(ncx_entries, "OEBPS/text/chapter2.xhtml") == "Two"
+}
+
+test "library epub xhtml to markdown and chapter sections" {
+    let html = """
+    <html><head><title>Ignore me</title><style>p{color:red}</style></head>
+    <body><h1>Chapter 1</h1><p>First &amp; second.</p><h2>A Part</h2>
+    <p>Third sentence. Fourth sentence.</p><script>bad()</script></body></html>
+    """
+    let md = epub_html_to_markdown(html)
+    assert md.contains("# Chapter 1")
+    assert md.contains("First & second.")
+    assert !md.contains("Ignore me")
+    assert !md.contains("bad()")
+    let sections = parse_epub_chapter("Fallback", html)
+    assert sections.len() == 2u64
+    assert sections[0u64].title == "Chapter 1"
+    assert sections[1u64].title == "A Part"
+    assert sections[0u64].chunks[0u64] == "Chapter 1."
+    assert sections[0u64].chunks[1u64] == "First & second."
+}

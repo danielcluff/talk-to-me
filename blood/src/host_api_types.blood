@@ -200,6 +200,48 @@ pub struct FileBody {
 }
 
 @derive(std.Json)
+pub struct LibrarySectionBody {
+    title: str = ""
+    chunks: u64 = 0
+    offset: u64 = 0
+}
+
+@derive(std.Json)
+pub struct LibraryItemBody {
+    id: str = ""
+    title: str = ""
+    author: str = ""
+    format: str = ""
+    source_path: str = ""
+    added_ms: i64 = 0
+    updated_ms: i64 = 0
+    progress_chunks: u64 = 0
+    total_chunks: u64 = 0
+    finished: bool = false
+    sections: Vec<LibrarySectionBody> = []
+}
+
+@derive(std.Json)
+pub struct LibraryListBody { items: Vec<LibraryItemBody> = [] }
+
+@derive(std.Json)
+pub struct LibraryImportBody { path: str = "" }
+
+@derive(std.Json)
+pub struct LibraryPlayBody {
+    from_start: bool = false
+    section: Option<u64> = .None
+}
+
+@derive(std.Json)
+pub struct LibraryPlayResult {
+    ok: bool = true
+    job_id: str = ""
+    start_chunk: u64 = 0
+    total_chunks: u64 = 0
+}
+
+@derive(std.Json)
 pub struct AnswerBody { answer: str = "" }
 
 @derive(std.Json)

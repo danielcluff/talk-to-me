@@ -70,6 +70,7 @@ pub fn source_name(app: str) -> str {
     if app == "herdr" { return "Herdr" }
     if app == "browser" { return "Browser" }
     if app == "mcp" { return "Agent" }
+    if app == "library" { return "Library" }
     app.clone()
 }
 

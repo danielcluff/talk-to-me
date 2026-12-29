@@ -58,6 +58,11 @@ models).
 When the app is installed, the CLI launches it and talks to its server instead
 of starting its own.
 
+In the app, **Library** imports DRM-free EPUB, Markdown and plain text files,
+splits them into chapters or length-based sections, and remembers progress
+sentence by sentence. **Continue** rewinds one sentence for context before
+resuming, and the book stays in `~/Library/Application Support/TalkToMe/library.json`.
+
 ## Read a file from another app
 
 Use the file's context menu to read a saved local document. Choose
@@ -118,4 +123,4 @@ curl -s -X POST http://127.0.0.1:9932/v1/speak -H "Authorization: Bearer $TOKEN"
 
 Routes: `/v1/speak`, `/v1/speak/file`, `/v1/jobs`, `/v1/player[/cmd]`,
 `/v1/events` (SSE), `/v1/models[/id/download|activate|cancel]`, `/v1/voices`,
-`/v1/settings`, `/v1/health`. See §3 of the plan.
+`/v1/settings`, `/v1/library[/import|/id/play]`, `/v1/health`. See §3 of the plan.

@@ -68,6 +68,15 @@ cd blood && blood test .
 
 ## What works
 
+- **Library** page: import DRM-free EPUB 2/3, Markdown and plain text files.
+  Each book gets a chapter/section map from the EPUB contents, Markdown
+  headings, or length-based parts for prose without headings. The library
+  stores title, author, format, chapters and sentence chunks in
+  `~/Library/Application Support/TalkToMe/library.json`, tracks progress as
+  each sentence starts, and resumes from one sentence before the last one
+  begun (giving context if playback stopped mid-sentence). Contents can start
+  any chapter, finished books can be listened to again, and items can be
+  removed.
 - **Playback** page: live status, progress, pause/resume, stop, skip, next
   chunk, read clipboard, open a Markdown/text/`.env` file, read the current
   selection, speak typed text, read the last full briefing report, queued-job

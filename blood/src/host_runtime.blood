@@ -34,6 +34,12 @@ pub struct DeniedEntry { origin_hash: u64 = 0, until_ms: i64 = 0 }
 @derive(std.Json)
 pub struct ExtensionEntry { origin: str = "", token_sha256: str = "" }
 
+pub struct LibraryJob {
+    job_id: u64
+    item_id: str
+    start_chunk: u64
+}
+
 pub struct HostState {
     paths: talk_core.Paths
     runtime: talk_core.Runtime
@@ -57,6 +63,10 @@ pub struct HostState {
     pairing_items: Vec<PairEntry> = []
     pairing_next_id: u32 = 1
     pairing_denied: Vec<DeniedEntry> = []
+    library: talk_core.LibraryData = talk_core.LibraryData {}
+    library_dirty: bool = false
+    library_event_seq: u64 = 0u64
+    library_jobs: Vec<LibraryJob> = []
 }
 
 pub struct HostShared {

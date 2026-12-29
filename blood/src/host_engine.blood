@@ -309,6 +309,8 @@ pub fn engine_worker_run(move a: EngineArg)
     let wake = move a.wake
     let engine: u64 = 0u64
     loop {
+        process_library_events(h)
+        flush_library_if_dirty(h)
         flush_history_if_dirty(h)
         let wall_ns = std.time.wall_ns()
         let mono_ns: u64 = std.sys.Clock.now()

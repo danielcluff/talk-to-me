@@ -356,6 +356,9 @@ pub fn dispatch(h: HostHandle, req: ApiRequest) -> ApiResponse
     if method is .Patch && path == "/v1/settings" {
         return patch_settings_route(h, body)
     }
+    if path == "/v1/library" || path.starts_with("/v1/library/") {
+        return library_route(h, req, path)
+    }
     json_error(404u16, "not found")
 }
 

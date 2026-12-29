@@ -56,7 +56,8 @@ pub fn create_host(from_env: bool, home_arg: Option<str>) -> Option<HostInit>
     rt.last_active_ms = wall
     let home_opt = std.sys.Env.var("HOME")
     let home_dir = match home_opt { .Some(v) => v.clone(), .None => "/tmp".clone() }
-    let h_opt = HostHandle.new(HostState { paths: talk_core.clone_paths(paths), runtime: rt, token: token.clone(), allow_shutdown: false, home_dir })
+    let library = load_library(paths)
+    let h_opt = HostHandle.new(HostState { paths: talk_core.clone_paths(paths), runtime: rt, token: token.clone(), allow_shutdown: false, home_dir, library })
     let handle = match h_opt {
         .Some(v) => v,
         .None => return .None

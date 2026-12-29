@@ -1,0 +1,854 @@
+/// Library and ebook parsing: saved books, chapter maps, progress and resume.
+namespace talk_core
+
+@derive(std.Json)
+pub struct LibrarySection {
+    title: str = ""
+    chunks: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct LibraryItem {
+    id: str = ""
+    title: str = ""
+    author: str = ""
+    format: str = ""
+    source_path: str = ""
+    added_ms: i64 = 0
+    updated_ms: i64 = 0
+    sections: Vec<LibrarySection> = []
+    /// Number of chunks begun so far (the last begun chunk is progress - 1).
+    progress_chunks: u64 = 0
+    finished: bool = false
+}
+
+@derive(std.Json)
+pub struct LibraryData {
+    next_id: u64 = 1
+    items: Vec<LibraryItem> = []
+}
+
+pub struct ParsedBook {
+    title: str
+    author: str
+    format: str
+    sections: Vec<LibrarySection>
+}
+
+pub struct EpubPackage {
+    title: str
+    author: str
+    spine: Vec<str>
+    nav: Option<str> = .None
+    toc: Option<str> = .None
+}
+
+pub struct EpubTocEntry {
+    path: str
+    title: str
+}
+
+pub fn library_item_total_chunks(item: LibraryItem) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..item.sections.len() {
+        n += item.sections[i].chunks.len()
+    }
+    n
+}
+
+pub fn library_section_offset(item: LibraryItem, section: u64) -> u64 {
+    let off: u64 = 0u64
+    let i: u64 = 0u64
+    while i < section && i < item.sections.len() {
+        off += item.sections[i].chunks.len()
+        i += 1u64
+    }
+    off
+}
+
+pub fn library_resume_chunk(item: LibraryItem) -> u64 {
+    let total = library_item_total_chunks(item)
+    if total == 0u64 || item.finished || item.progress_chunks == 0u64 { return 0u64 }
+    let p = if item.progress_chunks > total { total } else { item.progress_chunks }
+    // progress counts the last begun chunk plus one. Start with the previous
+    // sentence for context, so a stop mid-sentence is replayed coherently.
+    if p >= 2u64 { p - 2u64 } else { 0u64 }
+}
+
+pub fn library_progress_percent(item: LibraryItem) -> u64 {
+    let total = library_item_total_chunks(item)
+    if total == 0u64 { return 0u64 }
+    let p = if item.progress_chunks > total { total } else { item.progress_chunks }
+    if item.finished { return 100u64 }
+    (p * 100u64) / total
+}
+
+pub fn source_name_library(app: str) -> str {
+    if app == "library" { "Library" } else { "" }
+}
+
+priv fn min64(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+priv fn strip_trailing_hashes(s: str) -> str {
+    let end = s.len()
+    while end > 0u64 {
+        let c = s.byte(end - 1u64)
+        if c == 35u8 || is_ws_byte(c) { end -= 1u64 } else { break }
+    }
+    s[0..end].trim().clone()
+}
+
+// ---------------------------------------------------------------- text helpers
+
+priv fn find_byte(s: str, byte: u8, from: u64) -> Option<u64> {
+    let i = from
+    while i < s.len() {
+        if s.byte(i) == byte { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn find_ci(s: str, needle_lower: str, from: u64) -> Option<u64> {
+    let nb: [u8] = needle_lower
+    let sb: [u8] = s
+    let n = nb.len
+    if n == 0u64 || sb.len < n { return .None }
+    let i = from
+    while i + n <= sb.len {
+        let ok = true
+        for k in 0..n {
+            if lower_byte(sb[i + k]) != lower_byte(nb[k]) { ok = false; break }
+        }
+        if ok { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn starts_ci_at(s: str, at: u64, needle_lower: str) -> bool {
+    let nb: [u8] = needle_lower
+    let sb: [u8] = s
+    if at + nb.len > sb.len { return false }
+    for k in 0..nb.len {
+        if lower_byte(sb[at + k]) != lower_byte(nb[k]) { return false }
+    }
+    true
+}
+
+pub fn decode_entities(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16u64)
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == 38u8 {
+            match find_byte(s, 59u8, i + 1u64) {
+                .Some(end) => {
+                    if end > i + 1u64 && end - i <= 14u64 {
+                        let name = s[i + 1u64..end]
+                        let known = decode_entity_name(name, mut out)
+                        if known {
+                            i = end + 1u64
+                            continue
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        out.push_byte(s.byte(i))
+        i += 1u64
+    }
+    out.into_str() ?? ""
+}
+
+priv fn push_utf8(mut out: std.bytes.Bytes, cp_in: u32) {
+    let cp = if cp_in > 0x10FFFFu32 || (cp_in >= 0xD800u32 && cp_in <= 0xDFFFu32) { 0xFFFDu32 } else { cp_in }
+    if cp < 0x80u32 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800u32 {
+        out.push_byte((0xC0u32 | (cp >> 6u8)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        out.push_byte((0xE0u32 | (cp >> 12u8)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u8) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        out.push_byte((0xF0u32 | (cp >> 18u8)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12u8) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u8) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    }
+}
+
+priv fn decode_entity_name(name: str, mut out: std.bytes.Bytes) -> bool {
+    if name == "amp" { out.push_byte(38u8); return true }
+    if name == "lt" { out.push_byte(60u8); return true }
+    if name == "gt" { out.push_byte(62u8); return true }
+    if name == "quot" { out.push_byte(34u8); return true }
+    if name == "apos" { out.push_byte(39u8); return true }
+    if name == "nbsp" { out.push_byte(32u8); return true }
+    if name == "mdash" { push_utf8(mut out, 0x2014u32); return true }
+    if name == "ndash" { push_utf8(mut out, 0x2013u32); return true }
+    if name == "hellip" { push_utf8(mut out, 0x2026u32); return true }
+    if name == "lsquo" { push_utf8(mut out, 0x2018u32); return true }
+    if name == "rsquo" { push_utf8(mut out, 0x2019u32); return true }
+    if name == "ldquo" { push_utf8(mut out, 0x201Cu32); return true }
+    if name == "rdquo" { push_utf8(mut out, 0x201Du32); return true }
+    if name == "copy" { push_utf8(mut out, 0x00A9u32); return true }
+    if name == "reg" { push_utf8(mut out, 0x00AEu32); return true }
+    if name.len() > 1u64 && name.byte(0u64) == 35u8 {
+        let hex = name.len() > 2u64 && (name.byte(1u64) == 120u8 || name.byte(1u64) == 88u8)
+        let start: u64 = if hex { 2u64 } else { 1u64 }
+        let v: u32 = 0u32
+        let ok = true
+        for i in start..name.len() {
+            let c = name.byte(i)
+            let d: u32 = if c >= 48u8 && c <= 57u8 { (c - 48u8).to_u32() }
+                else if hex && c >= 97u8 && c <= 102u8 { (c - 87u8).to_u32() }
+                else if hex && c >= 65u8 && c <= 70u8 { (c - 55u8).to_u32() }
+                else { ok = false; break }
+            if v > 0x10FFFFu32 { ok = false; break }
+            v = if hex { v * 16u32 + d } else { v * 10u32 + d }
+        }
+        if ok {
+            push_utf8(mut out, v)
+            return true
+        }
+    }
+    false
+}
+
+fn collapse_ws(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let pending_space = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if is_ws_byte(c) {
+            if out.len() > 0u64 { pending_space = true }
+        } else {
+            if pending_space { out.push_byte(32u8); pending_space = false }
+            out.push_byte(c)
+        }
+    }
+    out.into_str() ?? ""
+}
+
+priv fn strip_tags(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i = 0u64
+    let in_tag = false
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 60u8 { in_tag = true }
+        else if c == 62u8 && in_tag { in_tag = false }
+        else if !in_tag { out.push_byte(c) }
+        i += 1u64
+    }
+    out.into_str() ?? ""
+}
+
+fn plain_inner(s: str) -> str {
+    collapse_ws(decode_entities(strip_tags(s)))
+}
+
+priv fn find_tag(xml: str, from: u64, tag_lower: str) -> Option<(u64, u64)> {
+    let pos = from
+    let tlen = tag_lower.len()
+    while pos < xml.len() {
+        match find_byte(xml, 60u8, pos) {
+            .Some(lt) => {
+                let name_at = lt + 1u64
+                if name_at < xml.len() && xml.byte(name_at) != 47u8 && starts_ci_at(xml, name_at, tag_lower) {
+                    let after = name_at + tlen
+                    if after >= xml.len() {
+                        return .None
+                    }
+                    let b = xml.byte(after)
+                    if is_ws_byte(b) || b == 62u8 || b == 47u8 {
+                        match find_byte(xml, 62u8, after) {
+                            .Some(gt) => return .Some((lt, gt + 1u64)),
+                            .None => return .None
+                        }
+                    }
+                }
+                pos = lt + 1u64
+            }
+            .None => return .None
+        }
+    }
+    .None
+}
+
+priv fn find_close_tag(xml: str, from: u64, tag_lower: str) -> Option<u64> {
+    let pat = std.text.concat("</", tag_lower)
+    match find_ci(xml, pat, from) {
+        .Some(i) => .Some(i),
+        .None => .None
+    }
+}
+
+priv fn attr_value(tag_text: str, name_lower: str) -> Option<str> {
+    let b: [u8] = tag_text
+    let nb: [u8] = name_lower
+    let n = nb.len
+    let i = 0u64
+    while i + n <= b.len {
+        if i == 0u64 || is_ws_byte(b[i - 1u64]) {
+            let ok = true
+            for k in 0..n {
+                if lower_byte(b[i + k]) != lower_byte(nb[k]) { ok = false; break }
+            }
+            if ok {
+                let j = i + n
+                while j < b.len && is_ws_byte(b[j]) { j += 1u64 }
+                if j < b.len && b[j] == 61u8 {
+                    j += 1u64
+                    while j < b.len && is_ws_byte(b[j]) { j += 1u64 }
+                    if j < b.len && (b[j] == 34u8 || b[j] == 39u8) {
+                        let q = b[j]
+                        j += 1u64
+                        let start = j
+                        while j < b.len && b[j] != q { j += 1u64 }
+                        if j <= b.len {
+                            return .Some(decode_entities(tag_text[start..j]))
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn xml_element_text(xml: str, tag_lower: str) -> str {
+    match find_tag(xml, 0u64, tag_lower) {
+        .Some(span) => {
+            let start = span.1
+            match find_close_tag(xml, start, tag_lower) {
+                .Some(close) => plain_inner(xml[start..close]),
+                .None => ""
+            }
+        }
+        .None => ""
+    }
+}
+
+// ---------------------------------------------------------------- markdown/text sections
+
+priv fn chunks_from_blocks(blocks: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    if blocks.len() == 0u64 { return out }
+    let ch = chunk_blocks(blocks.view_of(), ChunkOptions {})
+    for i in 0..ch.len() { out.push(ch[i].text.clone()) }
+    out
+}
+
+priv fn markdown_chunks(text: str) -> Vec<str> {
+    let blocks = markdown_to_blocks(text, MarkdownOptions {})
+    chunks_from_blocks(blocks)
+}
+
+priv fn plain_chunks(text: str) -> Vec<str> {
+    let blocks = plain_to_blocks(text) ?? Vec.new<str>()
+    chunks_from_blocks(blocks)
+}
+
+priv fn copy_chunk_range(chunks: Vec<str>, from: u64, to: u64) -> Vec<str> {
+    let out = Vec.new<str>()
+    for i in from..to { out.push(chunks[i].clone()) }
+    out
+}
+
+priv fn push_part_sections(mut out: Vec<LibrarySection>, title: str, move chunks: Vec<str>, split_size: u64, use_title: bool) {
+    let n = chunks.len()
+    if n == 0u64 { return }
+    if n <= 60u64 {
+        let label = if use_title && title.len() > 0u64 { title.clone() } else if use_title { "Section".clone() } else { "Full text".clone() }
+        out.push(LibrarySection { title: label, chunks: chunks })
+        return
+    }
+    let pos = 0u64
+    let part = 1u64
+    let single_label = if use_title && title.len() > 0u64 { title.clone() } else { "Section".clone() }
+    while pos < n {
+        let end = min64(pos + split_size, n)
+        let piece = copy_chunk_range(chunks, pos, end)
+        let label = if use_title { "${single_label} (part ${part})" } else { "Part ${part}" }
+        out.push(LibrarySection { title: label, chunks: piece })
+        pos = end
+        part += 1u64
+    }
+}
+
+priv fn first_h1(text: str) -> str {
+    let line_start = 0u64
+    let fence = false
+    while line_start <= text.len() {
+        let nl = find_byte(text, 10u8, line_start)
+        let end = match nl { .Some(v) => v, .None => text.len() }
+        let line = text[line_start..end]
+        let t = line.trim()
+        if t.starts_with("```") || t.starts_with("~~~") { fence = !fence }
+        else if !fence {
+            if t.starts_with("# ") {
+                let title = t[2u64..t.len()].trim()
+                if title.len() > 0u64 { return title.clone() }
+            }
+        }
+        match nl { .Some(v) => line_start = v + 1u64, .None => break }
+    }
+    ""
+}
+
+priv fn parse_markdown_raw_sections(text: str) -> (str, Vec<LibrarySection>) {
+    // Returns at most one raw section per heading; each body is Markdown.
+    let raw_out = Vec.new<LibrarySection>()
+    let doc_title = ""
+    let current_title = ""
+    let body = std.bytes.Bytes.with_capacity(text.len() / 2u64 + 16u64)
+    let fence = false
+    let saw_heading = false
+
+    let line_start = 0u64
+    while line_start <= text.len() {
+        let nl = find_byte(text, 10u8, line_start)
+        let end = match nl { .Some(v) => v, .None => text.len() }
+        let line = text[line_start..end]
+        let t = line.trim()
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence
+            body.push_str(line)
+            body.push_byte(10u8)
+        } else {
+            let heading_title = ""
+            let is_heading = if !fence && t.starts_with("#") {
+                let hashes = 0u64
+                while hashes < t.len() && t.byte(hashes) == 35u8 && hashes < 7u64 { hashes += 1u64 }
+                if hashes >= 1u64 && hashes <= 6u64 && (hashes == t.len() || is_ws_byte(t.byte(hashes))) {
+                    let rest = if hashes < t.len() { t[hashes..t.len()].trim() } else { "" }
+                    let clean = strip_trailing_hashes(rest)
+                    heading_title = clean.clone()
+                    true
+                } else { false }
+            } else { false }
+
+            if is_heading {
+                saw_heading = true
+                if doc_title.len() == 0u64 { doc_title = heading_title.clone() }
+                let cur = body.into_str() ?? ""
+                if cur.trim().len() > 0u64 {
+                    let label = if current_title.len() > 0u64 { current_title.clone() } else { "Opening".clone() }
+                    let sec_chunks = markdown_chunks(cur)
+                    if sec_chunks.len() > 0u64 {
+                        push_part_sections(mut raw_out, label, move sec_chunks, 40u64, true)
+                    }
+                }
+                body = std.bytes.Bytes.with_capacity(256u64)
+                current_title = if heading_title.len() > 0u64 { heading_title.clone() } else { "Section".clone() }
+                body.push_str(line)
+                body.push_byte(10u8)
+            } else {
+                body.push_str(line)
+                body.push_byte(10u8)
+            }
+        }
+        match nl { .Some(v) => line_start = v + 1u64, .None => break }
+    }
+    let tail = body.into_str() ?? ""
+    if tail.trim().len() > 0u64 {
+        let label = if current_title.len() > 0u64 { current_title.clone() } else { "Opening".clone() }
+        let sec_chunks = markdown_chunks(tail)
+        if sec_chunks.len() > 0u64 {
+            push_part_sections(mut raw_out, label, move sec_chunks, 40u64, saw_heading || doc_title.len() > 0u64 || current_title.len() > 0u64)
+        }
+    }
+    (doc_title, raw_out)
+}
+
+pub fn parse_markdown_book(title_hint: str, text: str) -> ParsedBook {
+    let cleaned = std.text.replace(std.text.replace(text, "\r\n", "\n"), "\r", "\n")
+    let (heading_title, sections) = parse_markdown_raw_sections(cleaned)
+    let has_headings = heading_title.len() > 0u64
+    let title = if heading_title.len() > 0u64 { heading_title } else { title_hint.clone() }
+    if has_headings && sections.len() > 0u64 {
+        return ParsedBook { title, author: "", format: "markdown".clone(), sections: sections }
+    }
+    let out = Vec.new<LibrarySection>()
+    let chunks = markdown_chunks(cleaned)
+    push_part_sections(mut out, title.clone(), move chunks, 40u64, true)
+    ParsedBook { title, author: "", format: "markdown".clone(), sections: out }
+}
+
+pub fn parse_text_book(title_hint: str, text: str) -> ParsedBook {
+    let cleaned = std.text.replace(std.text.replace(text, "\r\n", "\n"), "\r", "\n")
+    let out = Vec.new<LibrarySection>()
+    let chunks = plain_chunks(cleaned)
+    push_part_sections(mut out, title_hint.clone(), move chunks, 40u64, true)
+    ParsedBook { title: title_hint.clone(), author: "", format: "text".clone(), sections: out }
+}
+
+// ---------------------------------------------------------------- EPUB parsing
+
+pub fn epub_resolve_path(base_dir: str, href: str) -> str {
+    let raw = href
+    match find_byte(raw, 35u8, 0u64) { .Some(i) => raw = raw[0..i], .None => {} }
+    match find_byte(raw, 63u8, 0u64) { .Some(i) => raw = raw[0..i], .None => {} }
+    let decoded = percent_decode(raw)
+    let combined = if decoded.len() > 0u64 && decoded.byte(0u64) == 47u8 {
+        decoded[1u64..decoded.len()].clone()
+    } else if base_dir.len() > 0u64 {
+        "${base_dir}/${decoded}"
+    } else { decoded }
+    let parts = std.text.split(combined, "/")
+    let kept = Vec.new<str>()
+    for i in 0..parts.len() {
+        let p = parts[i]
+        if p.len() == 0u64 || p == "." { continue }
+        if p == ".." {
+            if kept.len() > 0u64 { let _ = kept.try_remove(kept.len() - 1u64) }
+        } else {
+            kept.push(p.clone())
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(combined.len())
+    for i in 0..kept.len() {
+        if i > 0u64 { out.push_byte(47u8) }
+        out.push_str(kept[i])
+    }
+    out.into_str() ?? combined
+}
+
+priv fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == 37u8 && i + 2u64 < s.len() {
+            let h1 = hex_val(s.byte(i + 1u64))
+            let h2 = hex_val(s.byte(i + 2u64))
+            if h1 >= 0i32 && h2 >= 0i32 {
+                out.push_byte(((h1 * 16i32) + h2).to_u8())
+                i += 3u64
+                continue
+            }
+        }
+        out.push_byte(s.byte(i))
+        i += 1u64
+    }
+    out.into_str() ?? ""
+}
+
+priv fn hex_val(b: u8) -> i32 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_i32() }
+    if b >= 97u8 && b <= 102u8 { return (b - 87u8).to_i32() }
+    if b >= 65u8 && b <= 70u8 { return (b - 55u8).to_i32() }
+    -1i32
+}
+
+pub fn epub_rootfile(container_xml: str) -> Option<str> {
+    let pos = 0u64
+    while true {
+        match find_tag(container_xml, pos, "rootfile") {
+            .Some(span) => {
+                let tag = container_xml[span.0..span.1]
+                match attr_value(tag, "full-path") {
+                    .Some(p) => if p.len() > 0u64 { return .Some(p) },
+                    .None => {}
+                }
+                pos = span.1
+            }
+            .None => break
+        }
+    }
+    .None
+}
+
+fn dirname(path: str) -> str {
+    match find_byte(path, 47u8, 0u64) {
+        .Some(_) => {
+            let last = 0u64
+            for i in 0..path.len() {
+                if path.byte(i) == 47u8 { last = i }
+            }
+            if last == 0u64 { "".clone() } else { path[0..last].clone() }
+        }
+        .None => "".clone()
+    }
+}
+
+priv struct EpubManifestEntry {
+    id: str
+    href: str
+    media_type: str
+    properties: str
+}
+
+pub fn epub_parse_opf(opf_path: str, opf_xml: str) -> Option<EpubPackage> {
+    let manifest = Vec.new<EpubManifestEntry>()
+    let pos = 0u64
+    while true {
+        match find_tag(opf_xml, pos, "item") {
+            .Some(span) => {
+                let tag = opf_xml[span.0..span.1]
+                let id = attr_value(tag, "id") ?? ""
+                let href = attr_value(tag, "href") ?? ""
+                let mt = attr_value(tag, "media-type") ?? ""
+                let props = attr_value(tag, "properties") ?? ""
+                if id.len() > 0u64 && href.len() > 0u64 {
+                    manifest.push(EpubManifestEntry { id, href, media_type: mt, properties: props })
+                }
+                pos = span.1
+            }
+            .None => break
+        }
+    }
+    if manifest.len() == 0u64 { return .None }
+
+    let base = dirname(opf_path)
+    let spine = Vec.new<str>()
+    let spine_pre = 0u64
+    let toc_id = ""
+    match find_tag(opf_xml, 0u64, "spine") {
+        .Some(sp) => {
+            let stag = opf_xml[sp.0..sp.1]
+            if attr_value(stag, "toc") is .Some(v) { toc_id = v.clone() }
+            spine_pre = sp.1
+        }
+        .None => { spine_pre = 0u64 }
+    }
+    let spos = spine_pre
+    while true {
+        match find_tag(opf_xml, spos, "itemref") {
+            .Some(span) => {
+                let tag = opf_xml[span.0..span.1]
+                let idref = attr_value(tag, "idref") ?? ""
+                if idref.len() > 0u64 {
+                    for k in 0..manifest.len() {
+                        if manifest[k].id == idref {
+                            spine.push(epub_resolve_path(base, manifest[k].href))
+                            break
+                        }
+                    }
+                }
+                spos = span.1
+            }
+            .None => break
+        }
+        if spine_pre == 0u64 { break }
+    }
+    if spine.len() == 0u64 { return .None }
+
+    let title = xml_element_text(opf_xml, "dc:title")
+    let author = xml_element_text(opf_xml, "dc:creator")
+    let nav: Option<str> = .None
+    let toc: Option<str> = .None
+    for i in 0..manifest.len() {
+        let m = manifest[i]
+        if m.properties.len() > 0u64 {
+            let toks = std.text.split(m.properties, " ")
+            for k in 0..toks.len() {
+                if toks[k] == "nav" {
+                    nav = .Some(epub_resolve_path(base, m.href))
+                    break
+                }
+            }
+        }
+        if toc_id.len() > 0u64 && m.id == toc_id { toc = .Some(epub_resolve_path(base, m.href)) }
+        if m.media_type == "application/x-dtbncx+xml" && toc is .None {
+            toc = .Some(epub_resolve_path(base, m.href))
+        }
+    }
+    .Some(EpubPackage { title, author, spine, nav, toc })
+}
+
+pub fn epub_parse_nav(nav_path: str, nav_xml: str) -> Vec<EpubTocEntry> {
+    let out = Vec.new<EpubTocEntry>()
+    let base = dirname(nav_path)
+    let pos = 0u64
+    while true {
+        match find_tag(nav_xml, pos, "a") {
+            .Some(span) => {
+                let tag = nav_xml[span.0..span.1]
+                let href = attr_value(tag, "href") ?? ""
+                let content_start = span.1
+                let close_at = find_close_tag(nav_xml, content_start, "a")
+                let text = match close_at {
+                    .Some(c) => plain_inner(nav_xml[content_start..c]),
+                    .None => ""
+                }
+                if href.len() > 0u64 && text.len() > 0u64 {
+                    let p = epub_resolve_path(base, href)
+                    if p.len() > 0u64 {
+                        out.push(EpubTocEntry { path: p, title: text })
+                    }
+                }
+                pos = match close_at {
+                    .Some(c) => match find_byte(nav_xml, 62u8, c) { .Some(g) => g + 1u64, .None => span.1 }
+                    .None => span.1
+                }
+            }
+            .None => break
+        }
+    }
+    out
+}
+
+pub fn epub_parse_ncx(ncx_path: str, ncx_xml: str) -> Vec<EpubTocEntry> {
+    let out = Vec.new<EpubTocEntry>()
+    let base = dirname(ncx_path)
+    let last_text = ""
+    let pos = 0u64
+    while pos < ncx_xml.len() {
+        match find_byte(ncx_xml, 60u8, pos) {
+            .Some(lt) => {
+                if lt + 1u64 >= ncx_xml.len() { break }
+                let closing = ncx_xml.byte(lt + 1u64) == 47u8
+                let name_at = if closing { lt + 2u64 } else { lt + 1u64 }
+                // read tag name
+                let gt = match find_byte(ncx_xml, 62u8, lt + 1u64) { .Some(g) => g, .None => break }
+                let tag_name = ncx_xml[name_at..gt].trim()
+                if !closing && tag_name.starts_with("text") && (tag_name.len() == 4u64 || is_ws_byte(tag_name.byte(4u64))) {
+                    match find_close_tag(ncx_xml, gt + 1u64, "text") {
+                        .Some(c) => {
+                            last_text = plain_inner(ncx_xml[gt + 1u64..c])
+                            match find_byte(ncx_xml, 62u8, c) { .Some(cg) => pos = cg + 1u64, .None => pos = ncx_xml.len() }
+                        }
+                        .None => pos = gt + 1u64
+                    }
+                } else if !closing && tag_name.starts_with("content") && (tag_name.len() == 7u64 || is_ws_byte(tag_name.byte(7u64))) {
+                    let tag = ncx_xml[lt..gt + 1u64]
+                    let src = attr_value(tag, "src") ?? ""
+                    if src.len() > 0u64 && last_text.len() > 0u64 {
+                        let p = epub_resolve_path(base, src)
+                        if p.len() > 0u64 {
+                            out.push(EpubTocEntry { path: p, title: last_text.clone() })
+                        }
+                        last_text = ""
+                    }
+                    pos = gt + 1u64
+                } else if !closing && tag_name.starts_with("navpoint") && (tag_name.len() == 8u64 || is_ws_byte(tag_name.byte(8u64))) {
+                    last_text = ""
+                    pos = gt + 1u64
+                } else {
+                    pos = gt + 1u64
+                }
+            }
+            .None => break
+        }
+    }
+    out
+}
+
+pub fn epub_toc_title(entries: Vec<EpubTocEntry>, path: str) -> str {
+    for i in 0..entries.len() {
+        if entries[i].path == path { return entries[i].title.clone() }
+    }
+    ""
+}
+
+pub fn epub_html_to_markdown(src: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let i = 0u64
+    while i < src.len() {
+        let lt = find_byte(src, 60u8, i)
+        if lt is .None {
+            let decoded = decode_entities(src[i..src.len()])
+            out.push_str(decoded)
+            break
+        }
+        let lt_i = lt ?? i
+        if lt_i > i {
+            let decoded = decode_entities(src[i..lt_i])
+            out.push_str(decoded)
+        }
+        if lt_i + 3u64 < src.len() && src.byte(lt_i + 1u64) == 33u8 && src.byte(lt_i + 2u64) == 45u8 && src.byte(lt_i + 3u64) == 45u8 {
+            // comment
+            match find_ci(src, "-->", lt_i + 4u64) {
+                .Some(end) => { i = end + 3u64; continue }
+                .None => break
+            }
+        }
+        if lt_i + 8u64 < src.len() && starts_ci_at(src, lt_i, "<![cdata[") {
+            match find_ci(src, "]]>", lt_i + 9u64) {
+                .Some(end) => {
+                    out.push_str(src[lt_i + 9u64..end])
+                    i = end + 3u64
+                    continue
+                }
+                .None => break
+            }
+        }
+        let gt = match find_byte(src, 62u8, lt_i + 1u64) { .Some(g) => g, .None => break }
+        let raw_tag = src[lt_i..gt + 1u64]
+        let closing = lt_i + 1u64 < src.len() && src.byte(lt_i + 1u64) == 47u8
+        let name_at = if closing { lt_i + 2u64 } else { lt_i + 1u64 }
+        let name_end = {
+            let j = name_at
+            while j < gt && !is_ws_byte(src.byte(j)) && src.byte(j) != 47u8 { j += 1u64 }
+            j
+        }
+        let tag_name = src[name_at..name_end].lower()
+        if !closing && (tag_name == "script" || tag_name == "style" || tag_name == "head" || tag_name == "title") {
+            let close_pat = "</${tag_name}"
+            match find_ci(src, close_pat, gt + 1u64) {
+                .Some(c) => {
+                    match find_byte(src, 62u8, c) {
+                        .Some(cg) => { i = cg + 1u64; continue }
+                        .None => { i = src.len(); continue }
+                    }
+                }
+                .None => { i = gt + 1u64; continue }
+            }
+        }
+        let self_closing = gt > lt_i + 1u64 && src.byte(gt - 1u64) == 47u8
+        if closing {
+            if tag_name.len() == 2u64 && tag_name.byte(0u64) == 104u8 && tag_name.byte(1u64) >= 49u8 && tag_name.byte(1u64) <= 54u8 {
+                out.push_byte(10u8); out.push_byte(10u8)
+            } else if tag_name == "p" || tag_name == "div" || tag_name == "section" || tag_name == "article" || tag_name == "blockquote" || tag_name == "li" || tag_name == "tr" || tag_name == "h1" || tag_name == "h2" || tag_name == "h3" || tag_name == "h4" || tag_name == "h5" || tag_name == "h6" {
+                out.push_byte(10u8); out.push_byte(10u8)
+            }
+        } else if !self_closing {
+            if tag_name.len() == 2u64 && tag_name.byte(0u64) == 104u8 && tag_name.byte(1u64) >= 49u8 && tag_name.byte(1u64) <= 54u8 {
+                let level = (tag_name.byte(1u64) - 48u8).to_u64()
+                out.push_byte(10u8); out.push_byte(10u8)
+                for _ in 0..level { out.push_byte(35u8) }
+                out.push_byte(32u8)
+            } else if tag_name == "p" || tag_name == "div" || tag_name == "section" || tag_name == "article" || tag_name == "blockquote" || tag_name == "tr" || tag_name == "ul" || tag_name == "ol" || tag_name == "figure" || tag_name == "figcaption" {
+                out.push_byte(10u8); out.push_byte(10u8)
+            } else if tag_name == "li" {
+                out.push_byte(10u8); out.push_str("- ")
+            } else if tag_name == "br" || tag_name == "hr" {
+                out.push_byte(10u8)
+            }
+        } else {
+            if tag_name == "br" || tag_name == "hr" { out.push_byte(10u8) }
+        }
+        i = gt + 1u64
+    }
+    let raw = out.into_str() ?? ""
+    raw.trim().clone()
+}
+
+pub fn parse_epub_chapter(title_hint: str, xhtml: str) -> Vec<LibrarySection> {
+    let md = epub_html_to_markdown(xhtml)
+    if md.trim().len() == 0u64 { return Vec.new<LibrarySection>() }
+    let fallback = if title_hint.len() > 0u64 { title_hint.clone() } else { "Chapter".clone() }
+    // Reuse Markdown sectioning; use the fallback chapter title unless the
+    // document has its own headings.
+    let parsed = parse_markdown_book(fallback.clone(), md)
+    if parsed.sections.len() > 0u64 {
+        return parsed.sections
+    }
+    let out = Vec.new<LibrarySection>()
+    let chunks = markdown_chunks(md)
+    push_part_sections(mut out, fallback, move chunks, 40u64, true)
+    out
+}

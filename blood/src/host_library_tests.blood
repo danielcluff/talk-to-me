@@ -1,0 +1,83 @@
+namespace talk_host
+
+test "library import progress resume and persistence" {
+    provide { std.sys.Host, std.sys.Threads.Live, HostBridge, EngineShim } {
+        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = "${base}/talktm-library-${std.sys.Process.pid()}"
+        let _ = remove_tree_quiet(tmp)
+        let made = try { std.sys.Fs.make_dir_all(tmp)?; true } catch { std.sys.IoError { .. } => false }
+        assert made
+        let paths_opt: Option<talk_core.Paths> = try { .Some(talk_core.paths_from(.Some(tmp.clone()), .None)?) } catch { std.Malformed { .. } => .None }
+        let paths = match paths_opt { .Some(v) => v, .None => { assert false; return } }
+        let rt_opt: Option<talk_core.Runtime> = try { .Some(talk_core.Runtime.new(move talk_core.clone_paths(paths), move talk_core.Settings {})?) } catch { std.json.Bad { .. } => .None }
+        let rt = match rt_opt { .Some(v) => v, .None => { assert false; return } }
+        let h_opt = HostHandle.new(HostState { paths: talk_core.clone_paths(paths), runtime: rt, token: "tok".clone(), allow_shutdown: false, home_dir: tmp.clone() })
+        let h = match h_opt { .Some(v) => v, .None => { assert false; return } }
+
+        let book_path = "${tmp}/book.md"
+        let wrote = write_private_text(book_path, "# Test Book\n\n## Chapter One\n\nFirst sentence. Second sentence.\n\n## Chapter Two\n\nThird sentence. Fourth sentence.")
+        assert wrote
+        let imported = match import_library_path(h, book_path) {
+            .Ok(v) => v,
+            .Err(_) => { assert false; LibraryItemBody {} }
+        }
+        assert imported.id == "b1" && imported.title == "Test Book"
+        assert imported.total_chunks == 7u64
+        assert imported.sections.len() == 3u64
+        assert imported.sections[0u64].title == "Test Book"
+        assert imported.sections[1u64].title == "Chapter One"
+        assert imported.sections[1u64].offset == 1u64
+        assert imported.sections[2u64].title == "Chapter Two"
+        assert imported.sections[2u64].offset == 4u64
+
+        let play = match play_library_item(h, "b1", false, .None) {
+            .Ok(v) => v,
+            .Err(_) => { assert false; LibraryPlayResult {} }
+        }
+        let job_id = parse_job_id(play.job_id) ?? 0u64
+        assert job_id > 0u64 && play.start_chunk == 0u64 && play.total_chunks == 7u64
+
+        // Simulate the first three chunks starting at the audio pull seam.
+        let sh = h.state_shared()
+        std.sync.Shared.with_mutex(sh) { mut st =>
+            let voices = Vec.new<str>()
+            voices.push("af_heart".clone())
+            st.runtime.model_load_started("kokoro")
+            st.runtime.model_load_ok(10u32, 1u32, voices)
+            for ci in 0..3u64 {
+                let pcm = Vec.new<f32>()
+                pcm.push(0.5f32)
+                let stored = st.runtime.store_audio(job_id, ci, move pcm)
+                assert stored
+                let out: [f32; 1] = [0.0]
+                let n = st.runtime.pull(mut out, 1u64)
+                assert n == 1u64
+            }
+        }
+        std.sync.Shared.release_mutex(move sh)
+        process_library_events(h)
+
+        let list = library_list_body(h)
+        assert list.items.len() == 1u64
+        assert list.items[0u64].progress_chunks == 3u64
+        assert !list.items[0u64].finished
+
+        // Stopping partway through chunk 3 and continuing rewinds one sentence for context.
+        let play2 = match play_library_item(h, "b1", false, .None) {
+            .Ok(v) => v,
+            .Err(_) => { assert false; LibraryPlayResult {} }
+        }
+        assert play2.start_chunk == 1u64 && play2.total_chunks == 7u64
+
+        flush_library_if_dirty(h)
+        let loaded = load_library(paths)
+        assert loaded.items.len() == 1u64
+        assert loaded.items[0u64].id == "b1"
+        assert loaded.items[0u64].progress_chunks == 3u64
+        assert loaded.items[0u64].sections[1u64].title == "Chapter One"
+
+        let removed = remove_library_item(h, "b1")
+        assert removed && library_list_body(h).items.len() == 0u64
+        let _ = remove_tree_quiet(tmp)
+    }
+}

@@ -132,5 +132,8 @@ pub fn app_answer_audio(h: HostHandle, bytes: [u8]) -> Result<HeardAnswerBody, s
 }
 
 pub fn app_flush_exit(h: HostHandle) needs { std.sys.Fs } {
-    if h.box_id != 0u64 { flush_history_if_dirty(h) }
+    if h.box_id != 0u64 {
+        flush_library_if_dirty(h)
+        flush_history_if_dirty(h)
+    }
 }

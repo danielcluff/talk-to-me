@@ -1,0 +1,628 @@
+/// Library storage, ebook import, playback progress and resume.
+namespace talk_host
+
+pub fn load_library(paths: talk_core.Paths) -> talk_core.LibraryData needs { std.sys.Fs } {
+    let path = "${paths.root}/library.json"
+    let raw_opt: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    match raw_opt {
+        .Some(raw) => {
+            if raw.len <= (64u64 << 20u64) {
+                let decoded: Option<talk_core.LibraryData> = try {
+                    .Some(std.json.decode<talk_core.LibraryData>(raw)?)
+                } catch {
+                    std.json.Bad { .. } => .None
+                }
+                match decoded {
+                    .Some(v) => return v,
+                    .None => {}
+                }
+            }
+        }
+        .None => {}
+    }
+    talk_core.LibraryData {}
+}
+
+pub fn flush_library_if_dirty(h: HostHandle) needs { std.sys.Fs } {
+    let sh = h.state_shared()
+    let out = std.sync.Shared.with_mutex(sh) { mut st =>
+        if !st.library_dirty {
+            Option<(talk_core.Paths, str)>.None
+        } else {
+            st.library_dirty = false
+            let json = std.json.encode(st.library)
+            Option<(talk_core.Paths, str)>.Some((talk_core.clone_paths(st.paths), json))
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    match move out {
+        .Some(pair) => {
+            let paths = move pair.0
+            let json = move pair.1
+            let made = try { std.sys.Fs.make_dir_all(paths.root)?; true } catch { std.sys.IoError { .. } => false }
+            if made { let _ = write_json_file("${paths.root}/library.json", json) }
+        }
+        .None => {}
+    }
+}
+
+priv fn library_item_body(item: talk_core.LibraryItem) -> LibraryItemBody {
+    let sections = Vec.new<LibrarySectionBody>()
+    let total: u64 = 0u64
+    for i in 0..item.sections.len() {
+        let sec = item.sections[i]
+        sections.push(LibrarySectionBody { title: sec.title.clone(), chunks: sec.chunks.len(), offset: total })
+        total += sec.chunks.len()
+    }
+    LibraryItemBody {
+        id: item.id.clone(),
+        title: item.title.clone(),
+        author: item.author.clone(),
+        format: item.format.clone(),
+        source_path: item.source_path.clone(),
+        added_ms: item.added_ms,
+        updated_ms: item.updated_ms,
+        progress_chunks: item.progress_chunks,
+        total_chunks: total,
+        finished: item.finished,
+        sections: sections,
+    }
+}
+
+pub fn library_list_body(h: HostHandle) -> LibraryListBody {
+    let sh = h.state_shared()
+    let items = std.sync.Shared.with_mutex(sh) { mut st =>
+        let out = Vec.new<LibraryItemBody>()
+        for i in 0..st.library.items.len() {
+            out.push(library_item_body(st.library.items[i]))
+        }
+        out
+    }
+    std.sync.Shared.release_mutex(move sh)
+    LibraryListBody { items: items }
+}
+
+pub fn library_item_body_by_id(h: HostHandle, id: str) -> Option<LibraryItemBody> {
+    let sh = h.state_shared()
+    let found = std.sync.Shared.with_mutex(sh) { mut st =>
+        let out: Option<LibraryItemBody> = .None
+        for i in 0..st.library.items.len() {
+            if st.library.items[i].id == id {
+                out = .Some(library_item_body(st.library.items[i]))
+                break
+            }
+        }
+        out
+    }
+    std.sync.Shared.release_mutex(move sh)
+    found
+}
+
+fn path_leaf(path: str) -> str {
+    let cut = 0u64
+    for i in 0..path.len() {
+        if path.byte(i) == 47u8 { cut = i + 1u64 }
+    }
+    path[cut..path.len()].clone()
+}
+
+fn title_from_path(path: str) -> str {
+    let name = path_leaf(path)
+    let dot: Option<u64> = .None
+    for i in 0..name.len() {
+        if name.byte(i) == 46u8 { dot = .Some(i) }
+    }
+    let stem = match dot {
+        .Some(i) => if i > 0u64 { name[0..i].clone() } else { name.clone() },
+        .None => name.clone()
+    }
+    if stem.len() > 0u64 { stem } else { "Untitled".clone() }
+}
+
+fn parse_library_file(path: str) -> Result<talk_core.ParsedBook, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let lower = path.lower()
+    let title_hint = title_from_path(path)
+    if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        return parse_text_library_file(path, title_hint, true)
+    }
+    if lower.ends_with(".txt") || lower.ends_with(".text") {
+        return parse_text_library_file(path, title_hint, false)
+    }
+    if lower.ends_with(".epub") {
+        return parse_epub_library_file(path, title_hint)
+    }
+    .Err { error: "Choose an EPUB, Markdown or plain text file.".clone() }
+}
+
+fn parse_text_library_file(path: str, title_hint: str, markdown: bool) -> Result<talk_core.ParsedBook, str>
+    needs { std.sys.Fs }
+{
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None }
+    let st = match st_opt {
+        .Some(v) => v,
+        .None => return .Err { error: "File not found.".clone() }
+    }
+    if !(st.kind is std.sys.FileKind.File) { return .Err { error: "Choose a regular file.".clone() } }
+    if st.len > (16u64 << 20u64) { return .Err { error: "This text file is larger than 16 MB.".clone() } }
+    let raw_opt: Result<Vec<u8>, std.sys.IoError> = try { .Ok(std.sys.Fs.read(path)?) } catch { e => .Err(e) }
+    let raw = match move raw_opt {
+        .Ok(v) => v,
+        .Err(_) => return .Err { error: "Could not read that file.".clone() }
+    }
+    let slice: [u8] = raw.view_of()
+    if std.bytes.find_byte(slice, 0u64, slice.len, 0u8) < slice.len {
+        return .Err { error: "Choose a UTF-8 text file.".clone() }
+    }
+    let text_opt: Option<str> = try { .Some(std.text.from_utf8_slice(slice)?) } catch { std.Malformed { .. } => .None }
+    let text = match text_opt {
+        .Some(v) => v,
+        .None => return .Err { error: "Choose a UTF-8 text file.".clone() }
+    }
+    if markdown {
+        .Ok { value: talk_core.parse_markdown_book(title_hint, text) }
+    } else {
+        .Ok { value: talk_core.parse_text_book(title_hint, text) }
+    }
+}
+
+fn unzip_capture(args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/unzip")
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i].clone()) }
+    std.sys.timeout(mut cmd, 30_000_000_000u64)
+    let res: Option<std.sys.Output> = try { .Some(std.sys.Process.run_status(cmd)?) } catch { std.sys.IoError { .. } => .None }
+    res
+}
+
+fn output_ok(out: std.sys.Output) -> bool {
+    match out.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false
+    }
+}
+
+fn epub_list(path: str) -> Result<Vec<str>, str> needs { std.sys.Process } {
+    let args = Vec.new<str>()
+    args.push("-Z1".clone())
+    args.push(path.clone())
+    let out = match unzip_capture(args) {
+        .Some(v) => v,
+        .None => return .Err { error: "Could not open this EPUB.".clone() }
+    }
+    if !output_ok(out) { return .Err { error: "This file is not a readable EPUB archive.".clone() } }
+    let entries = Vec.new<str>()
+    let lines = std.text.split(out.stdout, "\n")
+    for i in 0..lines.len() {
+        let name = lines[i].trim()
+        if name.len() > 0u64 { entries.push(name.clone()) }
+    }
+    .Ok { value: entries }
+}
+
+fn epub_read(path: str, entry: str) -> Option<str> needs { std.sys.Process } {
+    let args = Vec.new<str>()
+    args.push("-p".clone())
+    args.push(path.clone())
+    args.push(entry.clone())
+    let out = match unzip_capture(args) {
+        .Some(v) => v,
+        .None => return .None
+    }
+    if !output_ok(out) { return .None }
+    if out.stdout.len > (32u64 << 20u64) { return .None }
+    .Some(out.stdout)
+}
+
+fn entries_has(entries: Vec<str>, name: str) -> bool {
+    for i in 0..entries.len() {
+        if entries[i] == name { return true }
+    }
+    false
+}
+
+fn parse_epub_library_file(path: str, title_hint: str) -> Result<talk_core.ParsedBook, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None }
+    let st = match st_opt {
+        .Some(v) => v,
+        .None => return .Err { error: "File not found.".clone() }
+    }
+    if !(st.kind is std.sys.FileKind.File) { return .Err { error: "Choose a regular file.".clone() } }
+    if st.len > (64u64 << 20u64) { return .Err { error: "This EPUB is larger than 64 MB.".clone() } }
+    let entries = match epub_list(path) {
+        .Ok(v) => v,
+        .Err(e) => return .Err { error: e }
+    }
+    if !entries_has(entries, "META-INF/container.xml") {
+        return .Err { error: "This EPUB is missing its container.".clone() }
+    }
+    if entries_has(entries, "META-INF/encryption.xml") {
+        let enc = epub_read(path, "META-INF/encryption.xml") ?? ""
+        if enc.contains("http://www.w3.org/2001/04/xmlenc") || enc.contains("EncryptedData") {
+            return .Err { error: "This EPUB is encrypted or DRM-protected.".clone() }
+        }
+    }
+    let container = match epub_read(path, "META-INF/container.xml") {
+        .Some(v) => v,
+        .None => return .Err { error: "Could not read the EPUB container.".clone() }
+    }
+    let opf_path = match talk_core.epub_rootfile(container) {
+        .Some(v) => v,
+        .None => return .Err { error: "Could not find the EPUB package document.".clone() }
+    }
+    let opf = match epub_read(path, opf_path) {
+        .Some(v) => v,
+        .None => return .Err { error: "Could not read the EPUB package document.".clone() }
+    }
+    let pkg = match talk_core.epub_parse_opf(opf_path, opf) {
+        .Some(v) => v,
+        .None => return .Err { error: "Could not parse the EPUB package document.".clone() }
+    }
+    let toc = Vec.new<talk_core.EpubTocEntry>()
+    match pkg.nav {
+        .Some(nav_path) => {
+            if epub_read(path, nav_path) is .Some(nav_text) {
+                let got = talk_core.epub_parse_nav(nav_path, nav_text)
+                for i in 0..got.len() { toc.push(talk_core.EpubTocEntry { path: got[i].path.clone(), title: got[i].title.clone() }) }
+            }
+        }
+        .None => {}
+    }
+    if toc.len() == 0u64 {
+        match pkg.toc {
+            .Some(toc_path) => {
+                if epub_read(path, toc_path) is .Some(toc_text) {
+                    let got = talk_core.epub_parse_ncx(toc_path, toc_text)
+                    for i in 0..got.len() { toc.push(talk_core.EpubTocEntry { path: got[i].path.clone(), title: got[i].title.clone() }) }
+                }
+            }
+            .None => {}
+        }
+    }
+    let sections = Vec.new<talk_core.LibrarySection>()
+    let chapter_no: u64 = 1u64
+    for i in 0..pkg.spine.len() {
+        let spine_path = pkg.spine[i]
+        let xhtml = match epub_read(path, spine_path) {
+            .Some(v) => v,
+            .None => continue
+        }
+        let toc_title = talk_core.epub_toc_title(toc, spine_path)
+        let fallback = if toc_title.len() > 0u64 { toc_title.clone() } else { "Chapter ${chapter_no}".clone() }
+        let got = talk_core.parse_epub_chapter(fallback, xhtml)
+        for k in 0..got.len() {
+            let sec = got[k]
+            sections.push(talk_core.LibrarySection { title: sec.title.clone(), chunks: sec.chunks.clone() })
+        }
+        chapter_no += 1u64
+    }
+    if sections.len() == 0u64 {
+        return .Err { error: "No readable chapters were found in this EPUB.".clone() }
+    }
+    let title = if pkg.title.len() > 0u64 { pkg.title.clone() } else { title_hint }
+    .Ok { value: talk_core.ParsedBook { title: title, author: pkg.author.clone(), format: "epub".clone(), sections: sections } }
+}
+
+pub fn import_library_path(h: HostHandle, path: str) -> Result<LibraryItemBody, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, HostBridge }
+{
+    if path.len() == 0u64 { return .Err { error: "No file was chosen.".clone() } }
+    let parsed = match parse_library_file(path) {
+        .Ok(v) => v,
+        .Err(e) => return .Err { error: e }
+    }
+    if parsed.sections.len() == 0u64 {
+        return .Err { error: "No readable text was found in that file.".clone() }
+    }
+    let now = now_wall_ms()
+    let sh = h.state_shared()
+    let body = std.sync.Shared.with_mutex(sh) { mut st =>
+        let found: Option<u64> = .None
+        for i in 0..st.library.items.len() {
+            if st.library.items[i].source_path == path {
+                found = .Some(i)
+                break
+            }
+        }
+        match found {
+            .Some(idx) => {
+                st.library.items[idx].title = parsed.title.clone()
+                st.library.items[idx].author = parsed.author.clone()
+                st.library.items[idx].format = parsed.format.clone()
+                st.library.items[idx].updated_ms = now
+                st.library.items[idx].sections = parsed.sections.clone()
+                st.library.items[idx].progress_chunks = 0u64
+                st.library.items[idx].finished = false
+                st.library_dirty = true
+                library_item_body(st.library.items[idx])
+            }
+            .None => {
+                let id = "b${st.library.next_id}"
+                st.library.next_id += 1u64
+                st.library.items.push(talk_core.LibraryItem {
+                    id: id.clone(),
+                    title: parsed.title.clone(),
+                    author: parsed.author.clone(),
+                    format: parsed.format.clone(),
+                    source_path: path.clone(),
+                    added_ms: now,
+                    updated_ms: now,
+                    sections: parsed.sections.clone(),
+                    progress_chunks: 0u64,
+                    finished: false,
+                })
+                let last = st.library.items.len() - 1u64
+                st.library_dirty = true
+                library_item_body(st.library.items[last])
+            }
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    flush_library_if_dirty(h)
+    wake_ui()
+    .Ok { value: body }
+}
+
+pub fn remove_library_item(h: HostHandle, id: str) -> bool needs { std.sys.Fs, HostBridge } {
+    let sh = h.state_shared()
+    let removed = std.sync.Shared.with_mutex(sh) { mut st =>
+        let found: Option<u64> = .None
+        for i in 0..st.library.items.len() {
+            if st.library.items[i].id == id {
+                found = .Some(i)
+                break
+            }
+        }
+        match found {
+            .Some(idx) => {
+                let _ = st.library.items.try_remove(idx)
+                let kept = Vec.new<LibraryJob>()
+                for j in 0..st.library_jobs.len() {
+                    let lj = st.library_jobs[j]
+                    if lj.item_id != id {
+                        kept.push(LibraryJob { job_id: lj.job_id, item_id: lj.item_id.clone(), start_chunk: lj.start_chunk })
+                    }
+                }
+                st.library_jobs = move kept
+                st.library_dirty = true
+                true
+            }
+            .None => false
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if removed {
+        flush_library_if_dirty(h)
+        wake_ui()
+    }
+    removed
+}
+
+priv fn collect_library_chunks(item: talk_core.LibraryItem, start: u64) -> Vec<str> {
+    let out = Vec.new<str>()
+    let at: u64 = 0u64
+    for i in 0..item.sections.len() {
+        let sec = item.sections[i]
+        for k in 0..sec.chunks.len() {
+            if at >= start { out.push(sec.chunks[k].clone()) }
+            at += 1u64
+        }
+    }
+    out
+}
+
+pub fn play_library_item(h: HostHandle, id: str, from_start: bool, section: Option<u64>) -> Result<LibraryPlayResult, str>
+    needs { std.sys.Clock, HostBridge }
+{
+    let sh = h.state_shared()
+    let res: Result<LibraryPlayResult, str> = std.sync.Shared.with_mutex(sh) { mut st =>
+        let found: Option<u64> = .None
+        for i in 0..st.library.items.len() {
+            if st.library.items[i].id == id {
+                found = .Some(i)
+                break
+            }
+        }
+        match found {
+            .None => .Err { error: "That book is no longer in the library.".clone() }
+            .Some(idx) => {
+                let total = talk_core.library_item_total_chunks(st.library.items[idx])
+                if total == 0u64 {
+                    .Err { error: "This book has no text.".clone() }
+                } else {
+                    let section_ok = match section {
+                        .Some(si) => si < st.library.items[idx].sections.len(),
+                        .None => true
+                    }
+                    if !section_ok {
+                        .Err { error: "No such chapter.".clone() }
+                    } else {
+                        let start = if from_start {
+                            0u64
+                        } else {
+                            match section {
+                                .Some(si) => talk_core.library_section_offset(st.library.items[idx], si),
+                                .None => talk_core.library_resume_chunk(st.library.items[idx])
+                            }
+                        }
+                        let start_final = if start >= total { 0u64 } else { start }
+                        let reset = from_start || section is .Some || st.library.items[idx].finished
+                        if reset {
+                            st.library.items[idx].progress_chunks = start_final
+                            st.library.items[idx].finished = false
+                            st.library_dirty = true
+                        }
+                        let title = st.library.items[idx].title.clone()
+                        let chunks = collect_library_chunks(st.library.items[idx], start_final)
+                        if chunks.len() == 0u64 {
+                            .Err { error: "This book has no text left to read.".clone() }
+                        } else {
+                            let req = talk_core.SpeakRequest {
+                                kind: .Read,
+                                chunks: .Some(chunks),
+                                source: talk_core.Source { app: "library", label: title, session: id.clone() },
+                                policy: .Interrupt,
+                            }
+                            st.runtime.set_clock(now_wall_ms(), now_mono_ms())
+                            let spoken: Option<talk_core.SpeakResult> = try {
+                                .Some(st.runtime.speak(req)?)
+                            } catch {
+                                talk_core.SpeakError.MissingText => .None
+                            }
+                            match spoken {
+                                .Some(talk_core.SpeakResult.Queued { id: job_id, chunks: _, position: _ }) => {
+                                    st.library_jobs.push(LibraryJob { job_id, item_id: id.clone(), start_chunk: start_final })
+                                    .Ok { value: LibraryPlayResult { ok: true, job_id: "j_${job_id}", start_chunk: start_final, total_chunks: total } }
+                                }
+                                .Some(talk_core.SpeakResult.Dropped { reason }) => .Err { error: "Could not play this book: ${reason}".clone() }
+                                .Some(talk_core.SpeakResult.Summarizing) => .Err { error: "Could not play this book.".clone() }
+                                .None => .Err { error: "This book has no text to read.".clone() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std.sync.Shared.release_mutex(move sh)
+    match move res {
+        .Ok(info) => {
+            h.notify_engine()
+            wake_ui()
+            .Ok { value: info }
+        }
+        .Err(e) => .Err { error: e }
+    }
+}
+
+pub fn process_library_events(h: HostHandle) needs { HostBridge } {
+    let sh = h.state_shared()
+    let changed = std.sync.Shared.with_mutex(sh) { mut st =>
+        let changed = false
+        let events = st.runtime.events_after(st.library_event_seq, 128u64)
+        if events.len() == 0u64 { return false }
+        for i in 0..events.len() {
+            let ev = events[i]
+            st.library_event_seq = ev.seq
+            if ev.kind is .ChunkStarted {
+                for j in 0..st.library_jobs.len() {
+                    let lj = st.library_jobs[j]
+                    if lj.job_id == ev.job {
+                        let start = lj.start_chunk
+                        let item_id = lj.item_id.clone()
+                        let target = start + ev.index.to_u64() + 1u64
+                        for k in 0..st.library.items.len() {
+                            if st.library.items[k].id == item_id {
+                                let total = talk_core.library_item_total_chunks(st.library.items[k])
+                                let capped = if target > total { total } else { target }
+                                if capped > st.library.items[k].progress_chunks {
+                                    st.library.items[k].progress_chunks = capped
+                                    st.library.items[k].finished = false
+                                    st.library_dirty = true
+                                    changed = true
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if ev.kind is .JobFinished {
+                let found: Option<u64> = .None
+                for j in 0..st.library_jobs.len() {
+                    if st.library_jobs[j].job_id == ev.job {
+                        found = .Some(j)
+                        break
+                    }
+                }
+                match found {
+                    .Some(j) => {
+                        let lj_view = st.library_jobs[j]
+                        let lj = LibraryJob { job_id: lj_view.job_id, item_id: lj_view.item_id.clone(), start_chunk: lj_view.start_chunk }
+                        let _ = st.library_jobs.try_remove(j)
+                        let done = ev.state == "done"
+                        for k in 0..st.library.items.len() {
+                            if st.library.items[k].id == lj.item_id {
+                                let total = talk_core.library_item_total_chunks(st.library.items[k])
+                                if done {
+                                    st.library.items[k].progress_chunks = total
+                                    st.library.items[k].finished = true
+                                } else {
+                                    st.library.items[k].finished = false
+                                }
+                                st.library_dirty = true
+                                    changed = true
+                            }
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        changed
+    }
+    std.sync.Shared.release_mutex(move sh)
+    if changed { wake_ui() }
+}
+
+pub fn library_route(h: HostHandle, req: ApiRequest, path: str) -> ApiResponse
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, EngineShim, HostBridge }
+{
+    if req.method is .Get && path == "/v1/library" {
+        return json_of(200u16, library_list_body(h))
+    }
+    if req.method is .Post && path == "/v1/library/import" {
+        let parsed: Option<LibraryImportBody> = try { .Some(std.json.decode<LibraryImportBody>(req.body)?) } catch { std.json.Bad { .. } => .None }
+        let body = match parsed {
+            .Some(v) => v,
+            .None => return json_error(400u16, "invalid JSON body")
+        }
+        let res = import_library_path(h, body.path)
+        match move res {
+            .Ok(item) => return json_of(200u16, item),
+            .Err(e) => return json_error(400u16, e)
+        }
+    }
+    let rest = path[12u64..path.len()]
+    let slash_opt: Option<u64> = try { .Some(std.text.find(rest, "/")?) } catch { std.NotFound { .. } => .None }
+    let id = match slash_opt {
+        .Some(i) => rest[0..i].clone(),
+        .None => rest.clone()
+    }
+    let action = match slash_opt {
+        .Some(i) => rest[i + 1u64..rest.len()].clone(),
+        .None => "".clone()
+    }
+    if id.len() == 0u64 { return json_error(404u16, "not found") }
+    if req.method is .Delete && action.len() == 0u64 {
+        if remove_library_item(h, id) {
+            return json_of(200u16, OkBody { ok: true })
+        }
+        return json_error(404u16, "no such book")
+    }
+    if req.method is .Post && action == "play" {
+        let body: LibraryPlayBody = if req.body.len() == 0u64 {
+            LibraryPlayBody { from_start: false, section: .None }
+        } else {
+            let parsed: Option<LibraryPlayBody> = try { .Some(std.json.decode<LibraryPlayBody>(req.body)?) } catch { std.json.Bad { .. } => .None }
+            match parsed {
+                .Some(v) => v,
+                .None => return json_error(400u16, "invalid JSON body")
+            }
+        }
+        let res = play_library_item(h, id, body.from_start, body.section)
+        match move res {
+            .Ok(info) => return json_of(202u16, info),
+            .Err(e) => {
+                let status: u16 = if e == "That book is no longer in the library." { 404u16 } else { 400u16 }
+                return json_error(status, e)
+            }
+        }
+    }
+    json_error(404u16, "not found")
+}

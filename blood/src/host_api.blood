@@ -129,6 +129,7 @@ pub fn player_body_from_snapshot(move p: talk_core.PlayerSnapshot) -> PlayerBody
         job: match p.job { .Some(x) => .Some(x), .None => .None },
         app: p.app,
         label: p.label,
+        session: p.session,
         index: p.index,
         count: p.count,
         queued: p.queued,

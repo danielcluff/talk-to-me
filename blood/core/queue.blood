@@ -702,6 +702,7 @@ pub struct PlayerSnapshot {
     job: Option<u64>
     app: str
     label: str
+    session: str
     index: u64
     count: u64
     queued: u64
@@ -719,6 +720,7 @@ pub fn Runtime.player_snapshot(r: Runtime) -> PlayerSnapshot {
                 job: .Some(j.id),
                 app: j.source.app.clone(),
                 label: j.source.label.clone(),
+                session: j.source.session.clone(),
                 index: r.cursor_chunk,
                 count: j.chunks.len(),
                 queued: r.pending.len(),
@@ -733,6 +735,7 @@ pub fn Runtime.player_snapshot(r: Runtime) -> PlayerSnapshot {
                 job: .None,
                 app: "",
                 label: "",
+                session: "",
                 index: 0u64,
                 count: 0u64,
                 queued: r.pending.len(),

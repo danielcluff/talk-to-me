@@ -23,6 +23,7 @@ pub struct PlayerBody {
     @std.Json(omit_empty: true) job: Option<u64> = .None
     app: str = ""
     label: str = ""
+    session: str = ""
     index: u64 = 0
     count: u64 = 0
     queued: u64 = 0

@@ -69,12 +69,37 @@ test "library import progress resume and persistence" {
         }
         assert play2.start_chunk == 1u64 && play2.total_chunks == 7u64
 
+        // Continuing a partially heard chapter resumes inside that chapter without
+        // resetting saved progress.
+        let chapter_continue = match play_library_item(h, "b1", false, .Some(1u64)) {
+            .Ok(v) => v,
+            .Err(_) => { assert false; LibraryPlayResult {} }
+        }
+        assert chapter_continue.start_chunk == 1u64
+        assert library_list_body(h).items[0u64].progress_chunks == 3u64
+
+        // Re-importing the same source preserves the saved position.
+        let reimported = match import_library_path(h, book_path) {
+            .Ok(v) => v,
+            .Err(_) => { assert false; LibraryItemBody {} }
+        }
+        assert reimported.id == "b1" && reimported.progress_chunks == 3u64
+
         flush_library_if_dirty(h)
         let loaded = load_library(paths)
         assert loaded.items.len() == 1u64
         assert loaded.items[0u64].id == "b1"
         assert loaded.items[0u64].progress_chunks == 3u64
         assert loaded.items[0u64].sections[1u64].title == "Chapter One"
+
+        // Replaying a chapter starts at that chapter's first sentence and resets saved
+        // progress to that point.
+        let chapter_replay = match play_library_item(h, "b1", true, .Some(2u64)) {
+            .Ok(v) => v,
+            .Err(_) => { assert false; LibraryPlayResult {} }
+        }
+        assert chapter_replay.start_chunk == 4u64
+        assert library_list_body(h).items[0u64].progress_chunks == 4u64
 
         let removed = remove_library_item(h, "b1")
         assert removed && library_list_body(h).items.len() == 0u64

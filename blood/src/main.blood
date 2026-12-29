@@ -31,6 +31,8 @@ extern service Bridge {
     fn btm_hotkey_label(keycode: i32, mods: u32, mut out: [u8]) -> i64 = "btm_hotkey_label"
     fn btm_run_command_async(tag: i32, argv: [u8]) -> i32 = "btm_run_command_async"
     fn btm_platform_poll(mut out: [u8]) -> u64 = "btm_platform_poll"
+    fn btm_drop_install() -> i32 = "btm_drop_install"
+    fn btm_drop_poll(mut out: [u8]) -> u64 = "btm_drop_poll"
     fn btm_read_selection(mut out: [u8]) -> u64 = "btm_read_selection"
     fn btm_resource_path(name: [u8], mut out: [u8]) -> i64 = "btm_resource_path"
 
@@ -56,6 +58,7 @@ priv struct PlayerState {
     state: str = "idle"
     app: str = ""
     label: str = ""
+    session: str = ""
     index: u64 = 0
     count: u64 = 0
     queued: u64 = 0
@@ -307,6 +310,7 @@ priv struct PlatformEvent {
     stderr: str = ""
     paths: Vec<str> = []
     files: Vec<str> = []
+    active: bool = false
 }
 
 @derive(std.Json)
@@ -461,7 +465,7 @@ priv enum Action {
     ImportBook
     LibraryContinue(u64)
     LibraryStartOver(u64)
-    LibraryReadSection(u64, u64)
+    LibraryReadSection(u64, u64, bool)
     LibraryRemove(u64)
     SpeakText
     VoicesRefresh
@@ -540,9 +544,10 @@ priv enum Msg {
     ImportBook
     LibraryContinue(u64)
     LibraryStartOver(u64)
-    LibraryReadSection(u64, u64)
+    LibraryReadSection(u64, u64, bool)
     LibraryRemove(u64)
-    LibraryToggle(u64)
+    LibraryOpen(u64)
+    LibraryBack
     SpeakText
     SayEdit(ui.FieldChange)
     Refresh
@@ -637,7 +642,8 @@ priv struct HotkeyBinding {
 
 priv struct State {
     host: talk_host.HostHandle
-    page: Page = .Home
+    page: Page = .Library
+    drop_active: bool = false
     player: PlayerState = PlayerState {}
     models: Vec<ModelInfo> = []
     voices: Vec<VoiceInfo> = []
@@ -1465,6 +1471,51 @@ fn library_play_index(mut s: State, index: u64, from_start: bool, section: Optio
     refresh_library(mut s, mut buf)
 }
 
+fn import_library_files(mut s: State, paths: Vec<str>, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
+    let imported = 0u64
+    let last_err = ""
+    let last_id = ""
+    let last_title = ""
+    for i in 0..paths.len() {
+        let body = std.json.encode(LibraryImportBody { path: paths[i].clone() })
+        let res = api(s.host, "POST", "/v1/library/import", body)
+        if res.ok {
+            imported += 1u64
+            let parsed: Option<LibraryItemView> = try { .Some(std.json.decode<LibraryItemView>(res.body)?) } catch { std.json.Bad { .. } => .None }
+            if move parsed is .Some(item) {
+                last_id = item.id.clone()
+                last_title = item.title.clone()
+            }
+        } else {
+            last_err = error_text(res)
+        }
+    }
+    refresh_library(mut s, mut buf)
+    if imported > 0u64 {
+        let added = if imported == 1u64 && last_title.len() > 0u64 {
+            "Added “${last_title}” to your Library."
+        } else {
+            "Added ${imported} books to your Library."
+        }
+        if !player_active(s) && last_id.len() > 0u64 {
+            s.page = .Library
+            s.library_open_id = last_id.clone()
+            s.notice = added
+        } else if player_active(s) {
+            s.notice = "${added} Playback continues."
+        } else {
+            s.notice = added
+        }
+    }
+    if last_err.len() > 0u64 {
+        if imported > 0u64 {
+            s.notice = "${last_err}"
+        } else {
+            s.notice = last_err
+        }
+    }
+}
+
 fn perform_read_selection(mut s: State, mut buf: std.bytes.Bytes, mut sel: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     if s.awaiting_answer {
         let body = std.json.encode(AnswerBody { answer: "yes" })
@@ -1551,37 +1602,17 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .ImportBook => {
             let exts: Vec<str> = ["epub", "md", "markdown", "txt", "text"]
             let picked = try { ui.desktop.open_files(ui.desktop.OpenFileOptions {
-                title: .Some("Import Book")
+                title: .Some("Add to Library")
                 allows_multiple: true
                 allowed_extensions: exts
             })? } catch { _ => { s.notice = "Could not open the file dialog."; Option<Vec<str>>.None } }
             if move picked is .Some(paths) {
-                let imported = 0u64
-                let last_err = ""
-                for i in 0..paths.len() {
-                    let body = std.json.encode(LibraryImportBody { path: paths[i].clone() })
-                    let res = api(s.host, "POST", "/v1/library/import", body)
-                    if res.ok {
-                        imported += 1u64
-                        let parsed: Option<LibraryItemView> = try { .Some(std.json.decode<LibraryItemView>(res.body)?) } catch { std.json.Bad { .. } => .None }
-                        if move parsed is .Some(item) { s.library_open_id = item.id.clone() }
-                    } else {
-                        last_err = error_text(res)
-                    }
-                }
-                refresh_library(mut s, mut buf)
-                if last_err.len() > 0u64 {
-                    s.notice = last_err
-                } else if imported == 1u64 {
-                    s.notice = "Imported 1 book."
-                } else if imported > 1u64 {
-                    s.notice = "Imported ${imported} books."
-                }
+                import_library_files(mut s, paths, mut buf)
             }
         }
         .LibraryContinue(i) => library_play_index(mut s, i, false, .None, mut buf)
         .LibraryStartOver(i) => library_play_index(mut s, i, true, .None, mut buf)
-        .LibraryReadSection(i, sec) => library_play_index(mut s, i, false, .Some(sec), mut buf)
+        .LibraryReadSection(i, sec, replay) => library_play_index(mut s, i, replay, .Some(sec), mut buf)
         .LibraryRemove(i) => {
             if i < s.library.len() {
                 let id = s.library[i].id.clone()
@@ -2210,6 +2241,7 @@ fn build_status_menu(s: State) -> str {
     items.push(StatusMenuItem { label: "Queue (${queued.len()})", children: children })
 
     items.push(StatusMenuItem { separator: true })
+    items.push(StatusMenuItem { label: "Open Library", action: "library" })
     items.push(StatusMenuItem { label: "Settings…", action: "settings" })
     items.push(StatusMenuItem { label: "Quit Talk to Me", action: "quit" })
     std.json.encode(StatusMenuModel { items: items })
@@ -2336,115 +2368,35 @@ fn library_format_label(fmt: str) -> str {
     else { fmt.clone() }
 }
 
+fn library_count_label(n: u64, singular: str, plural: str) -> str {
+    if n == 1u64 { "${n} ${singular}" } else { "${n} ${plural}" }
+}
+
 fn library_section_heard(item: LibraryItemView, sec: LibrarySectionView) -> u64 {
     if item.progress_chunks <= sec.offset { return 0u64 }
     let n = item.progress_chunks - sec.offset
     if n > sec.chunks { sec.chunks } else { n }
 }
 
-fn library_current_section(item: LibraryItemView) -> str {
-    if item.progress_chunks == 0u64 { return "".clone() }
+fn library_current_section_index(item: LibraryItemView) -> Option<u64> {
+    if item.sections.len() == 0u64 { return .None }
+    let p = item.progress_chunks
+    if p == 0u64 { return .None }
     for i in 0..item.sections.len() {
         let sec = item.sections[i]
-        if item.progress_chunks > sec.offset && item.progress_chunks <= sec.offset + sec.chunks {
-            return sec.title.clone()
-        }
+        if p > sec.offset && p <= sec.offset + sec.chunks { return .Some(i) }
     }
-    if item.sections.len() > 0u64 { return item.sections[item.sections.len() - 1u64].title.clone() }
-    "".clone()
+    let last_ix = item.sections.len() - 1u64
+    let last = item.sections[last_ix]
+    if item.finished || p >= last.offset + last.chunks { return .Some(last_ix) }
+    .None
 }
 
-fn page_library(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
-    let heading_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(t.text) })
-
-    v.row("library_top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }, { mut v =>
-        v.col("library_heading", ui.Box { h: .Hug, gap: 3.0 }, { mut v =>
-            v.text("title", "Library", title_st)
-            v.text("subtitle", "Books and long documents you're listening to. Progress is saved sentence by sentence, and Continue rewinds one sentence for context.", muted_st)
-        })
-        v.space()
-        ui.kit.button(mut v, "import_book", "Import Book…", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, Msg.ImportBook)
-    })
-
-    if s.library.len() == 0u64 {
-        card(.Dark, mut v, "library_empty", |mut v| {
-            v.text("empty_title", "No books yet", heading_st)
-            v.text("empty_body", "Import a DRM-free EPUB, Markdown or plain text file. Talk to Me splits it into chapters, remembers where you stopped, and resumes with a little context.", muted_st)
-        })
-    } else {
-        let count = s.library.len()
-        for pos in 0..count {
-            let i = count - 1u64 - pos
-            let item = s.library[i].clone()
-            let open = s.library_open_id == item.id
-            let author_part = if item.author.len() > 0u64 { " · ${item.author}" } else { "" }
-            let status = if item.finished { "Finished" } else if item.progress_chunks == 0u64 { "Not started" } else { "${library_progress_percent_view(item)}% heard" }
-            let meta = "${library_format_label(item.format)}${author_part} · ${status}"
-            card(.Dark, mut v, "book_${i}", |mut v| {
-                v.row("book_head_${i}", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 12.0 }, { mut v =>
-                    v.col("book_info_${i}", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }, { mut v =>
-                        v.text("book_title", item.title, name_st)
-                        v.text("book_meta", meta, muted_st)
-                        let pct: f32 = if item.total_chunks > 0u64 {
-                            let p = if item.progress_chunks > item.total_chunks { item.total_chunks } else { item.progress_chunks }
-                            if item.finished { 1.0 } else { p.to_f32() / item.total_chunks.to_f32() }
-                        } else { 0.0 }
-                        ui.kit.progress_bar(mut v, "book_progress_${i}", pct.clamp(0.0, 1.0), 0.0, .Dark)
-                        let current = library_current_section(item)
-                        let detail = if item.finished {
-                            "${item.total_chunks} sentences · Finished"
-                        } else if item.progress_chunks == 0u64 {
-                            "${item.total_chunks} sentences in ${item.sections.len()} sections"
-                        } else if current.len() > 0u64 {
-                            "${item.progress_chunks} of ${item.total_chunks} sentences · ${current}"
-                        } else {
-                            "${item.progress_chunks} of ${item.total_chunks} sentences"
-                        }
-                        v.text("book_detail", detail, muted_st)
-                    })
-                    v.col("book_actions_${i}", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }, { mut v =>
-                        let primary_label = if item.finished { "Listen Again" } else if item.progress_chunks > 0u64 { "Continue" } else { "Listen" }
-                        ui.kit.button(mut v, "book_continue_${i}", primary_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.LibraryContinue(i))
-                        v.row("book_secondary_${i}", ui.Box { h: .Hug, gap: 4.0 }, { mut v =>
-                            if item.progress_chunks > 0u64 && !item.finished && item.total_chunks > 1u64 {
-                                ui.kit.button(mut v, "book_restart_${i}", "Start Over", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryStartOver(i))
-                            }
-                            ui.kit.button(mut v, "book_contents_${i}", if open { "Hide Contents" } else { "Contents" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryToggle(i))
-                            ui.kit.button(mut v, "book_remove_${i}", "Remove", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryRemove(i))
-                        })
-                    })
-                })
-                if open {
-                    ui.kit.divider_h(mut v, "book_div_${i}", .Dark)
-                    v.text("contents_head_${i}", "Contents", heading_st)
-                    for si in 0..item.sections.len() {
-                        let sec = item.sections[si].clone()
-                        let heard = library_section_heard(item, sec)
-                        let sec_state = if sec.chunks > 0u64 && heard >= sec.chunks {
-                            "Finished"
-                        } else if heard > 0u64 {
-                            "${heard} of ${sec.chunks} sentences"
-                        } else {
-                            "${sec.chunks} sentences"
-                        }
-                        let read_label = if sec.chunks > 0u64 && heard >= sec.chunks { "Replay" } else if heard > 0u64 { "Continue" } else { "Read" }
-                        v.row("sec_${i}_${si}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
-                            v.col("sec_info_${i}_${si}", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, { mut v =>
-                                v.text("sec_title", "${si + 1u64}. ${sec.title}", name_st)
-                                v.text("sec_meta", sec_state, muted_st)
-                            })
-                            ui.kit.button(mut v, "sec_read_${i}_${si}", read_label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryReadSection(i, si))
-                        })
-                    }
-                }
-            })
-        }
+fn library_current_section(item: LibraryItemView) -> str {
+    match library_current_section_index(item) {
+        .Some(i) => item.sections[i].title.clone(),
+        .None => "".clone()
     }
-    if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
 }
 
 fn library_progress_percent_view(item: LibraryItemView) -> u64 {
@@ -2452,6 +2404,371 @@ fn library_progress_percent_view(item: LibraryItemView) -> u64 {
     let p = if item.progress_chunks > item.total_chunks { item.total_chunks } else { item.progress_chunks }
     if item.finished { return 100u64 }
     (p * 100u64) / item.total_chunks
+}
+
+fn library_progress_fraction(item: LibraryItemView) -> f32 {
+    if item.total_chunks == 0u64 { return 0.0 }
+    if item.finished { return 1.0 }
+    let p = if item.progress_chunks > item.total_chunks { item.total_chunks } else { item.progress_chunks }
+    p.to_f32() / item.total_chunks.to_f32()
+}
+
+fn library_item_active(s: State, item: LibraryItemView) -> bool {
+    player_active(s) && s.player.app == "library" && s.player.session == item.id
+}
+
+fn library_find_index(s: State, id: str) -> Option<u64> {
+    if id.len() == 0u64 { return .None }
+    for i in 0..s.library.len() {
+        if s.library[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn drop_banner(mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let box_st = v.style(ui.Style {
+        bg: .Some(t.accent.with_alpha(0.16))
+        border_w: 1.0
+        border: .Some(t.accent.with_alpha(0.65))
+        radius: 10.0
+        pad: ui.Insets.all(14.0)
+    })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let hint_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.row("drop_banner", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, style: box_st }, { mut v =>
+        v.text("drop_title", "Drop to add to your Library", title_st)
+        v.space()
+        v.text("drop_hint", "EPUB, Markdown, or plain text", hint_st)
+    })
+}
+
+fn library_notice_line(s: State, mut v: ui.View<Msg>) {
+    if s.notice.len() == 0u64 { return }
+    let t = ui.Theme.dark()
+    let st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    v.text("library_notice", s.notice, st)
+}
+
+fn library_now_playing(s: State, mut v: ui.View<Msg>) {
+    if !player_active(s) { return }
+    let t = ui.Theme.dark()
+    let eyebrow_st = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD) })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+
+    let matched: Option<u64> = if s.player.app == "library" { library_find_index(s, s.player.session) } else { .None }
+    let who = source_name(s.player.app)
+    let title = match matched {
+        .Some(i) => s.library[i].title.clone(),
+        .None => if s.player.label.len() > 0u64 { s.player.label.clone() } else if who.len() > 0u64 { who.clone() } else { "Playback".clone() }
+    }
+    let pct: f32 = match matched {
+        .Some(i) => library_progress_fraction(s.library[i]),
+        .None => if s.player.count > 0u64 {
+            ((s.player.index + 1u64).to_f32() / s.player.count.to_f32()).clamp(0.0, 1.0)
+        } else { 0.0 }
+    }
+    let detail = match matched {
+        .Some(i) => {
+            let item = s.library[i]
+            let current = library_current_section(item)
+            if current.len() > 0u64 {
+                "Library · ${current} · ${item.progress_chunks} of ${item.total_chunks} sentences"
+            } else {
+                "Library · ${item.total_chunks} sentences"
+            }
+        }
+        .None => {
+            let label = if who.len() > 0u64 { "${who} · " } else { "" }
+            if s.player.count > 0u64 {
+                "${label}Chunk ${s.player.index + 1u64} of ${s.player.count} · ${s.player.queued} queued"
+            } else {
+                "${label}${s.player.queued} queued"
+            }
+        }
+    }
+    card(.Dark, mut v, "now_playing", |mut v| {
+        v.row("np_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 14.0 }, { mut v =>
+            v.col("np_info", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, { mut v =>
+                v.text("np_eyebrow", "NOW PLAYING", eyebrow_st)
+                v.text("np_title", title, title_st)
+                ui.kit.progress_bar(mut v, "np_progress", pct, 0.0, .Dark)
+                v.text("np_detail", detail, muted_st)
+            })
+            v.row("np_controls", ui.Box { h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
+                let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
+                ui.kit.button(mut v, "np_toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.Toggle)
+                ui.kit.button(mut v, "np_stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Stop)
+                ui.kit.button(mut v, "np_skip", "Skip", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Skip)
+                ui.kit.button(mut v, "np_next", "Next", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Next)
+            })
+        })
+    })
+}
+
+fn library_book_card(s: State, mut v: ui.View<Msg>, i: u64, item: LibraryItemView) {
+    let t = ui.Theme.dark()
+    let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let active = library_item_active(s, item)
+    let author_part = if item.author.len() > 0u64 { " · ${item.author}" } else { "" }
+    let status = if active {
+        if s.player.state == "paused" { "Paused" } else { "Now playing" }
+    } else if item.finished {
+        "Finished"
+    } else if item.progress_chunks == 0u64 {
+        "Not started"
+    } else {
+        "${library_progress_percent_view(item)}% heard"
+    }
+    let meta = "${library_format_label(item.format)}${author_part} · ${status}"
+    let pct = library_progress_fraction(item)
+    let current = library_current_section(item)
+    let detail = if item.finished {
+        "${item.total_chunks} sentences · Finished"
+    } else if item.progress_chunks == 0u64 {
+        "${library_count_label(item.total_chunks, "sentence", "sentences")} in ${library_count_label(item.sections.len(), "section", "sections")}"
+    } else if current.len() > 0u64 {
+        "${item.progress_chunks} of ${item.total_chunks} sentences · ${current}"
+    } else {
+        "${item.progress_chunks} of ${item.total_chunks} sentences"
+    }
+    card(.Dark, mut v, "book_${i}", |mut v| {
+        v.row("book_head_${i}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }, { mut v =>
+            v.col("book_info_${i}", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }, { mut v =>
+                v.row("book_title_row_${i}", ui.Box { h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+                    v.text("book_title", item.title, name_st)
+                    if active {
+                        ui.kit.badge(mut v, "book_badge", if s.player.state == "paused" { "Paused" } else { "Now playing" }, .Link, .Dark)
+                    }
+                })
+                v.text("book_meta", meta, muted_st)
+                ui.kit.progress_bar(mut v, "book_progress_${i}", pct, 0.0, .Dark)
+                v.text("book_detail", detail, muted_st)
+            })
+            v.row("book_actions_${i}", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
+                if active {
+                    let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
+                    ui.kit.button(mut v, "book_toggle_${i}", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.Toggle)
+                } else {
+                    let primary_label = if item.finished { "Listen Again" } else if item.progress_chunks > 0u64 { "Continue" } else { "Listen" }
+                    ui.kit.button(mut v, "book_continue_${i}", primary_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.LibraryContinue(i))
+                }
+                ui.kit.button(mut v, "book_chapters_${i}", "Chapters", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryOpen(i))
+            })
+        })
+    })
+    v.on_click(Msg.LibraryOpen(i))
+}
+
+fn page_library_list(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let section_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+    let empty_title_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let empty_box_st = v.style(ui.Style {
+        bg: .Some(t.surface)
+        border_w: 1.0
+        border: .Some(t.subtle.with_alpha(0.45))
+        radius: 12.0
+        pad: ui.Insets.all(24.0)
+    })
+
+    v.row("library_top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }, { mut v =>
+        v.col("library_heading", ui.Box { h: .Hug, gap: 3.0 }, { mut v =>
+            v.text("title", "Library", title_st)
+            v.text("subtitle", "Books and documents you're listening to. Drag EPUB, Markdown, or text files anywhere into this window to add them.", muted_st)
+        })
+        v.space()
+        ui.kit.button(mut v, "add_to_library", "Add to Library…", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, Msg.ImportBook)
+    })
+    library_notice_line(s, mut v)
+    library_now_playing(s, mut v)
+
+    if s.library.len() == 0u64 {
+        v.col("library_empty", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: empty_box_st }, { mut v =>
+            v.text("empty_title", "Drop books here", empty_title_st)
+            v.text("empty_body", "Import a DRM-free EPUB, Markdown, or plain text file. Talk to Me splits it into chapters or sections, remembers where you stopped, and resumes with one sentence of context. You can drop files anywhere in this window, even while something else is playing.", muted_st)
+            v.row("empty_actions", ui.Box { h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+                ui.kit.button(mut v, "empty_add", "Add to Library…", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.ImportBook)
+            })
+        })
+        return
+    }
+
+    let count = s.library.len()
+    let continue_count = 0u64
+    for i in 0..count {
+        let it = s.library[i]
+        if it.progress_chunks > 0u64 && !it.finished { continue_count += 1u64 }
+    }
+    if continue_count > 0u64 {
+        v.text("continue_heading", "Continue Listening", section_st)
+        for pos in 0..count {
+            let i = count - 1u64 - pos
+            let item = s.library[i].clone()
+            if item.progress_chunks > 0u64 && !item.finished {
+                library_book_card(s, mut v, i, item)
+            }
+        }
+        if continue_count < count {
+            v.text("more_heading", "More in Your Library", section_st)
+            for pos in 0..count {
+                let i = count - 1u64 - pos
+                let item = s.library[i].clone()
+                if !(item.progress_chunks > 0u64 && !item.finished) {
+                    library_book_card(s, mut v, i, item)
+                }
+            }
+        }
+    } else {
+        v.text("all_heading", "All Books (${count})", section_st)
+        for pos in 0..count {
+            let i = count - 1u64 - pos
+            let item = s.library[i].clone()
+            library_book_card(s, mut v, i, item)
+        }
+    }
+}
+
+fn page_library_book(s: State, index: u64, item: LibraryItemView, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title_st = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let name_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+
+    v.row("book_nav", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+        ui.kit.button(mut v, "library_back", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryBack)
+        v.space()
+        ui.kit.button(mut v, "remove_book", "Remove from Library", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.LibraryRemove(index))
+    })
+    library_notice_line(s, mut v)
+
+    let active = library_item_active(s, item)
+    let author_part = if item.author.len() > 0u64 { "${item.author} · " } else { "" }
+    let meta = "${author_part}${library_format_label(item.format)} · ${library_count_label(item.total_chunks, "sentence", "sentences")} in ${library_count_label(item.sections.len(), "section", "sections")}"
+    let state_line = if active {
+        let cur = library_current_section(item)
+        let verb = if s.player.state == "paused" { "Paused at" } else { "Playing" }
+        if cur.len() > 0u64 {
+            "${verb} ${cur} · ${item.progress_chunks} of ${item.total_chunks} sentences (${library_progress_percent_view(item)}%)"
+        } else {
+            "${verb} · ${item.progress_chunks} of ${item.total_chunks} sentences"
+        }
+    } else if item.finished {
+        "Finished · ${library_count_label(item.total_chunks, "sentence", "sentences")}"
+    } else if item.progress_chunks == 0u64 {
+        "Not started · ${library_count_label(item.total_chunks, "sentence", "sentences")}"
+    } else {
+        let cur = library_current_section(item)
+        if cur.len() > 0u64 {
+            "${library_progress_percent_view(item)}% heard · ${item.progress_chunks} of ${item.total_chunks} sentences · ${cur}"
+        } else {
+            "${library_progress_percent_view(item)}% heard · ${item.progress_chunks} of ${item.total_chunks} sentences"
+        }
+    }
+    card(.Dark, mut v, "book_hero", |mut v| {
+        v.text("title", item.title, title_st)
+        v.text("meta", meta, muted_st)
+        ui.kit.progress_bar(mut v, "book_hero_progress", library_progress_fraction(item), 0.0, .Dark)
+        v.text("state", state_line, muted_st)
+        v.row("book_hero_actions", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+            if active {
+                let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
+                ui.kit.button(mut v, "hero_toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, Msg.Toggle)
+                ui.kit.button(mut v, "hero_stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.Stop)
+                if item.total_chunks > 1u64 {
+                    ui.kit.button(mut v, "hero_restart", "Start Over", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.LibraryStartOver(index))
+                }
+            } else {
+                let primary_label = if item.finished {
+                    "Listen Again"
+                } else if item.progress_chunks > 0u64 {
+                    "Continue Listening"
+                } else {
+                    "Start Listening"
+                }
+                ui.kit.button(mut v, "hero_primary", primary_label, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, Msg.LibraryContinue(index))
+                if item.progress_chunks > 0u64 && !item.finished && item.total_chunks > 1u64 {
+                    ui.kit.button(mut v, "hero_restart", "Start Over", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.LibraryStartOver(index))
+                }
+            }
+            v.space()
+            if item.progress_chunks > 0u64 && !item.finished && !active {
+                v.text("resume_hint", "Continue rewinds one sentence for context.", muted_st)
+            }
+        })
+    })
+
+    library_now_playing(s, mut v)
+
+    v.row("contents_head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
+        v.text("contents_title", "Contents", heading_st)
+        v.space()
+        v.text("contents_meta", "${library_count_label(item.sections.len(), "section", "sections")} · ${library_count_label(item.total_chunks, "sentence", "sentences")}", muted_st)
+    })
+    let current_idx = library_current_section_index(item)
+    card(.Dark, mut v, "toc", |mut v| {
+        if item.sections.len() == 0u64 {
+            v.text("empty", "This book has no chapters.", muted_st)
+            return
+        }
+        for si in 0..item.sections.len() {
+            if si > 0u64 { ui.kit.divider_h(mut v, "toc_div_${si}", .Dark) }
+            let sec = item.sections[si].clone()
+            let heard = library_section_heard(item, sec)
+            let finished_sec = sec.chunks > 0u64 && heard >= sec.chunks
+            let partial = heard > 0u64 && !finished_sec
+            let sec_state = if finished_sec {
+                "Finished · ${library_count_label(sec.chunks, "sentence", "sentences")}"
+            } else if partial {
+                "${heard} of ${sec.chunks} sentences"
+            } else {
+                "${library_count_label(sec.chunks, "sentence", "sentences")}"
+            }
+            let pct: f32 = if sec.chunks > 0u64 { heard.to_f32() / sec.chunks.to_f32() } else { 0.0 }
+            let read_label = if finished_sec { "Replay" } else if partial { "Continue" } else { "Read" }
+            let replay = finished_sec
+            let is_current = match current_idx {
+                .Some(ci) => active && ci == si,
+                .None => false
+            }
+            v.row("sec_${si}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }, { mut v =>
+                v.col("sec_info_${si}", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, { mut v =>
+                    v.row("sec_title_row_${si}", ui.Box { h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
+                        v.text("sec_num", "${si + 1u64}.", muted_st)
+                        v.text("sec_title", sec.title, name_st)
+                        if is_current {
+                            ui.kit.badge(mut v, "sec_now", if s.player.state == "paused" { "Paused here" } else { "Now playing" }, .Link, .Dark)
+                        }
+                    })
+                    v.text("sec_meta", sec_state, muted_st)
+                })
+                if heard > 0u64 {
+                    ui.kit.progress_bar(mut v, "sec_progress_${si}", pct.clamp(0.0, 1.0), 110.0, .Dark)
+                }
+                ui.kit.button(mut v, "sec_read_${si}", read_label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryReadSection(index, si, replay))
+            })
+        }
+    })
+    v.text("book_hint", "Progress is saved as each sentence begins. Reading a chapter starts there; Continue in a chapter rewinds for context.", muted_st)
+}
+
+fn page_library(s: State, mut v: ui.View<Msg>) {
+    if s.library_open_id.len() > 0u64 {
+        match library_find_index(s, s.library_open_id) {
+            .Some(i) => {
+                let item = s.library[i].clone()
+                page_library_book(s, i, item, mut v)
+                return
+            }
+            .None => {}
+        }
+    }
+    page_library_list(s, mut v)
 }
 
 fn page_general(s: State, mut v: ui.View<Msg>) {
@@ -3259,29 +3576,102 @@ fn position_quick_panel(mut sh: ui.Window, w: f32, h: f32) needs { ui.WindowHost
     let _ = sh.set_window_level(ui.WindowLevel.Floating)
 }
 
-fn draw(s: State, mut v: ui.View<Msg>) {
+fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let mute_st_style = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    if s.pending_pair_id is .Some(pid) {
+        card(.Dark, mut v, "pair_prompt", |mut v| {
+            let big = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_MEDIUM), color: .Some(t.text) })
+            v.text("title", "Allow a browser extension to use Talk to Me?", big)
+            v.text("origin", "Extension: ${s.pending_pair_origin}", mute_st_style)
+            v.text("code", "Code: ${s.pending_pair_code}", mute_st_style)
+            v.text("hint", "Allow it only if you just clicked Connect in the Talk to Me extension and it shows the same code.", mute_st_style)
+            v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                ui.kit.button(mut v, "deny", "Deny", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PairDeny(pid))
+                ui.kit.button(mut v, "allow", "Allow", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.PairApprove(pid))
+            })
+        })
+    }
+}
+
+fn draw_library_view(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root_st = v.style(ui.Style { bg: .Some(t.bg) })
-    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 18.0, top: 22.0, right: 18.0, bottom: 14.0 } })
-    let content_st = v.style(ui.Style { pad: ui.Insets.all(24.0) })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let mute_st_style = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
-    let side_meta_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+    let bar_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 28.0, top: 14.0, right: 24.0, bottom: 12.0 } })
+    let body_st = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 18.0, right: 28.0, bottom: 22.0 } })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let status_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
 
-    v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, Msg.Hotkey(1u32))
-    v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, Msg.Hotkey(2u32))
-    v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, Msg.Hotkey(3u32))
-    v.key(ui.KeyIn.Hotkey { id: 4u32 }, ui.Mods {}, Msg.Hotkey(4u32))
-    v.key(ui.KeyIn.Hotkey { id: 5u32 }, ui.Mods {}, Msg.Hotkey(5u32))
-    v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, Msg.Hotkey(6u32))
+    v.col("library_root", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
+        v.row("library_appbar", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, style: bar_st }, { mut v =>
+            v.col("appbar_brand", ui.Box { h: .Hug, gap: 1.0 }, { mut v =>
+                v.text("brand", "Talk to Me", brand_st)
+                v.text("status", state_summary(s), status_st)
+            })
+            v.space()
+            ui.kit.button(mut v, "appbar_playback", "Playback", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Home))
+            ui.kit.button(mut v, "appbar_settings", "Settings…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.General))
+        })
+        ui.kit.divider_h(mut v, "appbar_divider", .Dark)
+        v.col("library_body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: body_st }, { mut v =>
+            pair_prompt_card(s, mut v)
+            if s.drop_active { drop_banner(mut v) }
+            v.scroll("library_content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
+                page_library(s, mut v)
+            })
+        })
+    })
+}
+
+fn draw_playback_view(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
+    let bar_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 12.0 } })
+    let body_st = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+
+    v.col("playback_root", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
+        v.row("playback_bar", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, style: bar_st }, { mut v =>
+            ui.kit.button(mut v, "playback_back", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Library))
+            v.text("playback_brand", "Talk to Me", brand_st)
+            v.space()
+            ui.kit.button(mut v, "playback_settings", "Settings…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.General))
+        })
+        ui.kit.divider_h(mut v, "playback_divider", .Dark)
+        v.col("playback_body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: body_st }, { mut v =>
+            pair_prompt_card(s, mut v)
+            if s.drop_active { drop_banner(mut v) }
+            v.scroll("playback_content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
+                page_home(s, mut v)
+            })
+        })
+    })
+}
+
+fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
+    let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 18.0, top: 20.0, right: 18.0, bottom: 14.0 } })
+    let content_st = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let side_meta_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+    let side_label_st = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD) })
 
     v.row("root", ui.Box { h: .Fill, style: root_st }, { mut v =>
         v.col("sidebar", ui.Box { w: .Fixed(200.0), h: .Fill, gap: 4.0, style: side_st }, { mut v =>
             v.text("brand", "Talk to Me", brand_st)
+            v.text("side_mode", "Settings", side_meta_st)
             refresh_badge(s, mut v, t)
-            v.spacer("nav_gap", .Fill, .Fixed(10.0))
-            for i in 0..PAGE_COUNT {
-                let p = page_at(i)
+            v.spacer("nav_gap", .Fixed(1.0), .Fixed(10.0))
+            ui.kit.button(mut v, "back_to_library", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, fill: true, size: .Md }, .Dark, Msg.Page(.Library))
+            v.spacer("nav_settings_gap", .Fixed(1.0), .Fixed(10.0))
+            ui.kit.divider_h(mut v, "side_nav_div", .Dark)
+            v.spacer("nav_settings_label_gap", .Fixed(1.0), .Fixed(8.0))
+            v.text("settings_section", "SETTINGS", side_label_st)
+            v.spacer("nav_settings_list_gap", .Fixed(1.0), .Fixed(2.0))
+            let settings_pages: [Page; 10] = [.General, .Models, .Voices, .Sources, .Briefing, .Dictionary, .History, .Shortcuts, .Permissions, .About]
+            for i in 0..settings_pages.len() {
+                let p = settings_pages[i]
                 let selected = s.page == p
                 let kind: ui.kit.ButtonKind = if selected { .Primary } else { .Ghost }
                 ui.kit.button(mut v, page_key(p), page_title(p), ui.kit.ButtonStyle { kind, fill: true, size: .Md }, .Dark, Msg.Page(p))
@@ -3296,20 +3686,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
         })
         v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: content_st }, { mut v =>
-            if s.pending_pair_id is .Some(pid) {
-                card(.Dark, mut v, "pair_prompt", |mut v| {
-                    let big = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_MEDIUM), color: .Some(t.text) })
-                    v.text("title", "Allow a browser extension to use Talk to Me?", big)
-                    v.text("origin", "Extension: ${s.pending_pair_origin}", mute_st_style)
-                    v.text("code", "Code: ${s.pending_pair_code}", mute_st_style)
-                    v.text("hint", "Allow it only if you just clicked Connect in the Talk to Me extension and it shows the same code.", mute_st_style)
-                    v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-                        ui.kit.button(mut v, "deny", "Deny", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PairDeny(pid))
-                        ui.kit.button(mut v, "allow", "Allow", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.PairApprove(pid))
-                    })
-                })
-            }
+            pair_prompt_card(s, mut v)
             v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
+                if s.drop_active { drop_banner(mut v) }
                 match s.page {
                     .Home => page_home(s, mut v)
                     .Library => page_library(s, mut v)
@@ -3329,6 +3708,23 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     })
 }
 
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, Msg.Hotkey(1u32))
+    v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, Msg.Hotkey(2u32))
+    v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, Msg.Hotkey(3u32))
+    v.key(ui.KeyIn.Hotkey { id: 4u32 }, ui.Mods {}, Msg.Hotkey(4u32))
+    v.key(ui.KeyIn.Hotkey { id: 5u32 }, ui.Mods {}, Msg.Hotkey(5u32))
+    v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, Msg.Hotkey(6u32))
+    if s.page is .Library {
+        draw_library_view(s, mut v)
+        return
+    }
+    if s.page is .Home {
+        draw_playback_view(s, mut v)
+        return
+    }
+    draw_settings_view(s, mut v)
+}
 
 fn handle_core_event(mut s: State, ev: CoreEvent, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
     if ev.kind == "briefing" {
@@ -3379,6 +3775,13 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
         if ev.paths.len() > 0u64 {
             read_file_list(ev.paths, mut s, mut buf)
         }
+    } else if ev.kind == "drop_hover" {
+        s.drop_active = ev.active
+    } else if ev.kind == "drop_files" {
+        s.drop_active = false
+        if ev.paths.len() > 0u64 {
+            import_library_files(mut s, ev.paths, mut buf)
+        }
     } else if ev.kind == "speech_answer" {
         s.listening = false
         let body = std.json.encode(AnswerBody { answer: if ev.yes { "yes" } else { "no" } })
@@ -3424,10 +3827,16 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
         else if ev.action == "answer_yes" { s.pending = .Some(.Answer(true)) }
         else if ev.action == "answer_no" { s.pending = .Some(.Answer(false)) }
         else if ev.action == "remove_job" { s.pending = .Some(.RemoveJob(ev.id)) }
-        else if ev.action == "settings" {
+        else if ev.action == "library" {
             s.panel_visible = false
             s.window_visible = true
-            s.pending = .None
+            s.page = .Library
+            s.pending = .Some(.PageEntered(.Library))
+        } else if ev.action == "settings" {
+            s.panel_visible = false
+            s.window_visible = true
+            s.page = .General
+            s.pending = .Some(.PageEntered(.General))
         } else if ev.action == "settings_models" {
             s.panel_visible = false
             s.window_visible = true
@@ -3486,15 +3895,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ImportBook => s.pending = .Some(.ImportBook)
         .LibraryContinue(i) => s.pending = .Some(.LibraryContinue(i))
         .LibraryStartOver(i) => s.pending = .Some(.LibraryStartOver(i))
-        .LibraryReadSection(i, sec) => s.pending = .Some(.LibraryReadSection(i, sec))
+        .LibraryReadSection(i, sec, replay) => s.pending = .Some(.LibraryReadSection(i, sec, replay))
         .LibraryRemove(i) => s.pending = .Some(.LibraryRemove(i))
-        .LibraryToggle(i) => {
-            if i < s.library.len() {
-                let id = s.library[i].id.clone()
-                if s.library_open_id == id { s.library_open_id = "" } else { s.library_open_id = id }
-            }
+        .LibraryOpen(i) => {
+            if i < s.library.len() { s.library_open_id = s.library[i].id.clone() }
             s.pending = .None
         }
+        .LibraryBack => { s.library_open_id = ""; s.pending = .None }
         .SpeakText => s.pending = .Some(.SpeakText)
         .SayEdit(c) => { let _ = s.say_text.apply_change(c); s.pending = .None }
         .CodeBlocks(i) => s.pending = .Some(.PatchCodeBlocks(i))
@@ -3567,7 +3974,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .LaunchAtLogin(v) => s.pending = .Some(.LaunchAtLogin(v))
         .QuickPanel => { s.menu_requested = true; s.pending = .None }
         .HidePanel => { s.panel_visible = false; s.pending = .None }
-        .OpenSettings => { s.panel_visible = false; s.window_visible = true; s.pending = .None }
+        .OpenSettings => { s.panel_visible = false; s.window_visible = true; s.page = .General; s.pending = .Some(.PageEntered(.General)) }
         .SpeedValue(v) => {
             let rounded = (v.clamp(0.5, 2.0) * 10.0).round() / 10.0
             let next = rounded.to_f64()
@@ -3631,6 +4038,7 @@ pub fn main() -> u8 {
         // window is actually shown.
         let _ = sh.set_dock_icon_visible(false)
         let _ = Bridge.btm_status_init()
+        let _ = Bridge.btm_drop_install()
         init_hotkeys(mut state)
         let wake: Option<ui.FdWake> = sh.watch_fd(Bridge.btm_wake_fd(), 0u32)
 
@@ -3701,6 +4109,17 @@ pub fn main() -> u8 {
                 let n = Bridge.btm_platform_poll(mut platform_slice)
                 if n == 0u64 { break }
                 let raw = std.text.from_utf8_slice(platform_slice[0..n]) ?? ""
+                let parsed: Option<PlatformEvent> = try { .Some(std.json.decode<PlatformEvent>(raw)?) } catch { std.json.Bad { .. } => .None }
+                if move parsed is .Some(ev) {
+                    handle_platform_event(mut state, ev, mut api_buf)
+                    had_event = true
+                }
+            }
+            let drop_slice = platform_ev_buf.slice_mut(0, 65536u64)
+            while true {
+                let n = Bridge.btm_drop_poll(mut drop_slice)
+                if n == 0u64 { break }
+                let raw = std.text.from_utf8_slice(drop_slice[0..n]) ?? ""
                 let parsed: Option<PlatformEvent> = try { .Some(std.json.decode<PlatformEvent>(raw)?) } catch { std.json.Bad { .. } => .None }
                 if move parsed is .Some(ev) {
                     handle_platform_event(mut state, ev, mut api_buf)

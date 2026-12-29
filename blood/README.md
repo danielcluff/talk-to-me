@@ -24,6 +24,8 @@ Everything except the native model engine and thin OS adapters is Blood:
   Finder selection, the speech/microphone listener, permissions, launch at
   login, and resource lookup. It holds no app state or layout; results come
   back to Blood as queued JSON events or bytes.
+- `bridge/file_drop.m` registers the main window for Finder file drags so
+  EPUB, Markdown and text files can be dropped anywhere in the app window.
 - `bridge/bridge.c` only owns the UI wake pipe and a hard `_exit` that skips
   GPU static destructors.
 - `ui.desktop` (Blood's own macOS shell package) provides the native open
@@ -68,26 +70,40 @@ cd blood && blood test .
 
 ## What works
 
-- **Library** page: import DRM-free EPUB 2/3, Markdown and plain text files.
-  Each book gets a chapter/section map from the EPUB contents, Markdown
-  headings, or length-based parts for prose without headings. The library
-  stores title, author, format, chapters and sentence chunks in
-  `~/Library/Application Support/TalkToMe/library.json`, tracks progress as
-  each sentence starts, and resumes from one sentence before the last one
-  begun (giving context if playback stopped mid-sentence). Contents can start
-  any chapter, finished books can be listened to again, and items can be
-  removed.
-- **Playback** page: live status, progress, pause/resume, stop, skip, next
-  chunk, read clipboard, open a Markdown/text/`.env` file, read the current
-  selection, speak typed text, read the last full briefing report, queued-job
-  removal, and briefing yes/no answers with a listening indicator.
+- **Library** (primary full-window view, default when a voice is installed):
+  a separate view from Settings, with its own top bar, **Add to Library…**
+  picker, **Continue Listening** shelf and book list. DRM-free EPUB 2/3,
+  Markdown and plain text files can be dropped anywhere on the window (with a
+  drop banner); while something is playing, imports stay in the current view
+  and notice the addition without interrupting playback, and otherwise the
+  app opens the new item. Each book gets a chapter/section map from the EPUB
+  contents, Markdown headings, or length-based parts for prose without
+  headings. The library stores title, author, format, chapters and sentence
+  chunks in `~/Library/Application Support/TalkToMe/library.json`, tracks
+  progress as each sentence starts, and resumes from one sentence before the
+  last one begun (giving context if playback stopped mid-sentence). Clicking a
+  book opens its contents, where any chapter can start or continue (with
+  context rewind), finished books can be listened to again, and items can be
+  removed. A Now Playing strip and book-detail transport keep pause/resume,
+  stop, skip and next controls visible. Re-importing the same file preserves
+  its saved position.
+- **Playback** view: a focused utility view opened from Library’s top bar
+  with its own back button, showing live status, progress, pause/resume, stop,
+  skip, next chunk, read clipboard, open a Markdown/text/`.env` file, read the
+  current selection, speak typed text, read the last full briefing report,
+  queued-job removal, and briefing yes/no answers with a listening indicator.
+- **Settings** view: a separate full-window view reached from Library’s
+  **Settings…** button or the status menu, with a **‹ Library** back button
+  and its own sidebar (General, Models, Voices, Sources, Briefing, Dictionary,
+  History, Shortcuts, Permissions, About).
 - **Menu bar status item** (native `NSStatusItem`, `LSUIElement` app): the
   waveform icon, with the listening dot during the briefing answer window.
   The app launches tray-only: the main window is created hidden and not
-  rendered until `Settings…` is chosen; clicking the status item opens a
-  native drop-down menu with live status, playback controls, read actions,
-  queue management, Settings… and Quit. Closing the main window hides it
-  and keeps the app in the menu bar; Quit is in the menu and sidebar.
+  rendered until **Open Library** or **Settings…** is chosen; clicking the
+  status item opens a native drop-down menu with live status, playback
+  controls, read actions, queue management, Open Library, Settings… and Quit.
+  Closing the main window hides it and keeps the app in the menu bar; Quit is
+  in the menu and Settings sidebar.
   It stays an accessory app (no Dock icon or Cmd-Tab entry) while its windows
   are hidden, and appears in Dock and Cmd-Tab with the app icon while a window
   is open. Reopening the app while running (Dock/reopen event) shows the main

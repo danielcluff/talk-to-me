@@ -19,7 +19,7 @@ Package {
             include_dirs: ["bridge", "vendor"]
         }
         macos: Link {
-            c_sources: ["bridge/bridge.c", "bridge/platform_mac.m", "bridge/engine_shim.c"]
+            c_sources: ["bridge/bridge.c", "bridge/platform_mac.m", "bridge/file_drop.m", "bridge/engine_shim.c"]
             include_dirs: ["bridge", "vendor"]
             c_flags: ["-std=c23", "-fobjc-arc"]
             lib_dirs: ["vendor"]

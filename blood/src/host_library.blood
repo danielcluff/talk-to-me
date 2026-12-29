@@ -333,13 +333,17 @@ pub fn import_library_path(h: HostHandle, path: str) -> Result<LibraryItemBody, 
         }
         match found {
             .Some(idx) => {
+                let old_progress = st.library.items[idx].progress_chunks
+                let old_finished = st.library.items[idx].finished
                 st.library.items[idx].title = parsed.title.clone()
                 st.library.items[idx].author = parsed.author.clone()
                 st.library.items[idx].format = parsed.format.clone()
                 st.library.items[idx].updated_ms = now
                 st.library.items[idx].sections = parsed.sections.clone()
-                st.library.items[idx].progress_chunks = 0u64
-                st.library.items[idx].finished = false
+                let total = talk_core.library_item_total_chunks(st.library.items[idx])
+                let capped = if old_progress > total { total } else { old_progress }
+                st.library.items[idx].progress_chunks = capped
+                st.library.items[idx].finished = old_finished && total > 0u64 && capped >= total
                 st.library_dirty = true
                 library_item_body(st.library.items[idx])
             }
@@ -444,17 +448,32 @@ pub fn play_library_item(h: HostHandle, id: str, from_start: bool, section: Opti
                     if !section_ok {
                         .Err { error: "No such chapter.".clone() }
                     } else {
-                        let start = if from_start {
-                            0u64
-                        } else {
-                            match section {
-                                .Some(si) => talk_core.library_section_offset(st.library.items[idx], si),
-                                .None => talk_core.library_resume_chunk(st.library.items[idx])
+                        let (start, reset) = match section {
+                            .Some(si) => {
+                                let off = talk_core.library_section_offset(st.library.items[idx], si)
+                                let sec_chunks = st.library.items[idx].sections[si].chunks.len()
+                                let p = st.library.items[idx].progress_chunks
+                                let partial = !st.library.items[idx].finished && p > off && p < off + sec_chunks
+                                if from_start {
+                                    (off, true)
+                                } else if partial {
+                                    let resume = if p >= 2u64 { p - 2u64 } else { 0u64 }
+                                    (if resume >= off { resume } else { off }, false)
+                                } else {
+                                    (off, true)
+                                }
+                            }
+                            .None => {
+                                if from_start {
+                                    (0u64, true)
+                                } else {
+                                    let resuming = !st.library.items[idx].finished && st.library.items[idx].progress_chunks > 0u64
+                                    (talk_core.library_resume_chunk(st.library.items[idx]), !resuming)
+                                }
                             }
                         }
                         let start_final = if start >= total { 0u64 } else { start }
-                        let reset = from_start || section is .Some || st.library.items[idx].finished
-                        if reset {
+                        if reset || st.library.items[idx].finished {
                             st.library.items[idx].progress_chunks = start_final
                             st.library.items[idx].finished = false
                             st.library_dirty = true

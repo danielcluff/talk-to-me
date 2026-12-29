@@ -58,10 +58,18 @@ models).
 When the app is installed, the CLI launches it and talks to its server instead
 of starting its own.
 
-In the app, **Library** imports DRM-free EPUB, Markdown and plain text files,
-splits them into chapters or length-based sections, and remembers progress
-sentence by sentence. **Continue** rewinds one sentence for context before
-resuming, and the book stays in `~/Library/Application Support/TalkToMe/library.json`.
+In the app, **Library** is the primary full-window view, separate from
+**Settings**. It imports DRM-free EPUB, Markdown and plain text files through
+**Add to Library…** or by dropping them anywhere on the window, splits them
+into chapters or length-based sections, and remembers progress sentence by
+sentence. Click a book to see its contents and start or continue a chapter;
+**Continue** rewinds one sentence for context before resuming. Playback
+controls stay on the book detail and in a Now Playing strip, and the library
+is stored in `~/Library/Application Support/TalkToMe/library.json`. Design
+research for the desktop and future mobile layouts is in
+[docs/research/audiobook-ui-desktop.md](docs/research/audiobook-ui-desktop.md)
+and
+[docs/research/audiobook-ui-mobile.md](docs/research/audiobook-ui-mobile.md).
 
 ## Read a file from another app
 

@@ -366,9 +366,10 @@ pub fn Runtime.remove_job(mut r: Runtime, id: u64) -> bool {
 // ------------------------------------------------------------ transport
 
 @derive(Copy, Eq)
-pub enum Command { Pause, Resume, Toggle, Stop, Next, Previous, Skip, Back15, Forward15 }
+pub enum Command { Pause, Resume, Toggle, Stop, Next, Previous, Skip, Back15, SeekForward { seconds: u32 } }
 
-pub const seek_seconds: u32 = 15u32
+pub const seek_back_seconds: u32 = 15u32
+pub const seek_forward_seconds: u32 = 30u32
 
 pub fn Runtime.command(mut r: Runtime, cmd: Command) {
     let was_paused = r.paused
@@ -436,13 +437,13 @@ pub fn Runtime.command(mut r: Runtime, cmd: Command) {
         }
         .Back15 => {
             r.seek_frames = 0u64
-            let frames = r.sample_rate.to_u64() * seek_seconds.to_u64()
+            let frames = r.sample_rate.to_u64() * seek_back_seconds.to_u64()
             rewind_time(mut r, frames)
         }
-        .Forward15 => {
+        .SeekForward { seconds } => {
             if r.current is .Some {
                 let rate = r.sample_rate.to_u64()
-                let frames = seek_seconds.to_u64() * rate
+                let frames = std.num.min<u32>(seconds, 120u32).to_u64() * rate
                 r.seek_frames = std.num.min<u64>(r.seek_frames + frames, rate * 120u64)
                 advance_time_seek(mut r)
             }

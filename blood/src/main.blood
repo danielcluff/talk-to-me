@@ -466,7 +466,7 @@ priv enum Action {
     Skip
     Next
     Back15
-    Forward15
+    Forward30
     ReadClipboard
     OpenFile
     ImportBook
@@ -548,7 +548,7 @@ priv enum Msg {
     Skip
     Next
     Back15
-    Forward15
+    Forward30
     ReadClipboard
     OpenFile
     ImportBook
@@ -1598,7 +1598,7 @@ fn perform(mut s: State, act: Action, mut buf: std.bytes.Bytes, mut sel: std.byt
         .Skip => { let _ = api(s.host, "POST", "/v1/player/skip", ""); refresh_player(mut s, mut buf) }
         .Next => { let _ = api(s.host, "POST", "/v1/player/next", ""); refresh_player(mut s, mut buf) }
         .Back15 => { let _ = api(s.host, "POST", "/v1/player/back-15", ""); refresh_player(mut s, mut buf) }
-        .Forward15 => { let _ = api(s.host, "POST", "/v1/player/forward-15", ""); refresh_player(mut s, mut buf) }
+        .Forward30 => { let _ = api(s.host, "POST", "/v1/player/forward-30", ""); refresh_player(mut s, mut buf) }
         .ReadClipboard => {
             if sh.clipboard_read() is .Some(txt) {
                 if txt.len() > 0u64 {
@@ -2520,6 +2520,31 @@ fn library_notice_line(s: State, mut v: ui.View<Msg>) {
     v.text("library_notice", s.notice, st)
 }
 
+const LIBRARY_ICON_MUTED_ALPHA: f32 = 0.56
+const FAVORITE_STAR_SVG: str = "<svg viewBox='0 0 20 20'><polygon points='10,1 12.7,7 19.3,7.7 14.5,12 15.8,18.7 10,15.4 4.2,18.7 5.5,12 0.7,7.7 7.3,7'/></svg>"
+
+fn library_star_glyph(mut v: ui.View<Msg>, filled: bool, ink: ui.Color) {
+    // The Blood canvas takes vector primitives. Read the polygon from the
+    // inline SVG so its shape is drawn at the window's native scale.
+    v.canvas_static("star_vector", ui.Size { w: 20.0, h: 20.0 }, |mut c| {
+        let fields = std.text.split(FAVORITE_STAR_SVG, "'")
+        let vertices = std.text.split(fields[3u64], " ")
+        let points: [ui.canvas.Pt; 10] = [ui.canvas.Pt.new(0.0, 0.0); 10]
+        for i in 0..points.len {
+            let xy = std.text.split(vertices[i], ",")
+            let x = try { std.num.parse_f32(xy[0u64])? } catch { std.Malformed { .. } => 0.0 }
+            let y = try { std.num.parse_f32(xy[1u64])? } catch { std.Malformed { .. } => 0.0 }
+            points[i] = ui.canvas.Pt.new(x, y)
+        }
+        let stroke = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+        for i in 0..points.len {
+            let next = (i + 1u64) % points.len
+            if filled { c.tri_solid(ui.canvas.Pt.new(10.0, 10.0), points[i], points[next], ink, 0u32) }
+            else { c.line(points[i], points[next], stroke) }
+        }
+    })
+}
+
 fn library_seek_glyph(mut v: ui.View<Msg>, forward: bool, ink: ui.Color) {
     let size = ui.Size { w: 36.0, h: 36.0 }
     v.stack("seek_glyph", ui.Box.fixed(size.w, size.h), { mut v =>
@@ -2539,7 +2564,8 @@ fn library_seek_glyph(mut v: ui.View<Msg>, forward: bool, ink: ui.Color) {
         v.row("digits", ui.Box { w: .Fill, h: .Fill, align: .Center }, { mut v =>
             let font = ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
             let st = v.style(ui.Style { font, color: .Some(ink) })
-            v.text_box("seconds", "${talk_core.seek_seconds}", .Fill, .Hug, st)
+            let seconds = if forward { talk_core.seek_forward_seconds } else { talk_core.seek_back_seconds }
+            v.text_box("seconds", "${seconds}", .Fill, .Hug, st)
         })
     })
 }
@@ -2550,8 +2576,10 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
     let bg = if primary && enabled { t.accent } else { ui.Color.clear() }
     let ink = if outlined { t.muted }
         else if primary { ui.Color.from_rgb(0xffffffu32, 1.0) }
-        else if symbol == "star.fill" { talktome.theme.accent_ink() } else { t.text }
-    let is_seek = symbol == "gobackward.15" || symbol == "goforward.15"
+        else if symbol == "star.fill" { talktome.theme.accent_ink() }
+        else if symbol == "star" { t.text.with_alpha(LIBRARY_ICON_MUTED_ALPHA) }
+        else { t.text }
+    let is_seek = symbol == "gobackward.15" || symbol == "goforward.30"
     let glyph_size: f32 = if is_seek { 36.0 } else if symbol == "play.fill" { 22.0 } else { 20.0 }
     v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size) }, { mut v =>
         let st = v.style(ui.Style {
@@ -2577,11 +2605,13 @@ fn library_icon_button(mut v: ui.View<Msg>, key: str, label: str, symbol: str, s
         }
         let inset = (size - glyph_size) * 0.5
         let overlay = v.style(ui.Style { pad: ui.Insets.all(inset) })
-        let glyph_ink = if enabled || outlined { ink } else { ink.with_alpha(0.56) }
+        let glyph_ink = if enabled || outlined { ink } else { ink.with_alpha(LIBRARY_ICON_MUTED_ALPHA) }
         v.col("glyph", ui.Box { w: .Fill, h: .Fill, style: overlay }, { mut v =>
             v.decorative()
-            if is_seek {
-                library_seek_glyph(mut v, symbol == "goforward.15", glyph_ink)
+            if symbol == "star" || symbol == "star.fill" {
+                library_star_glyph(mut v, symbol == "star.fill", glyph_ink)
+            } else if is_seek {
+                library_seek_glyph(mut v, symbol == "goforward.30", glyph_ink)
             } else if symbol == "play.fill" {
                 v.canvas_static("play_triangle", ui.Size { w: glyph_size, h: glyph_size }, |mut c| {
                     // Align the triangle's center of mass with the center of the button.
@@ -2670,9 +2700,9 @@ fn library_transport(s: State, width: f32, mut v: ui.View<Msg>) {
     let play_size = 50.0
     let gap = ((width - (2.0 * skip_size + play_size)) * 0.5).clamp(0.0, 12.0)
     v.row("transport", ui.Box { w: .Fill, h: .Hug, gap, align: .Center, justify: .Center }, { mut v =>
-        library_icon_button(mut v, "previous", "Back 15 seconds", "gobackward.15", skip_size, false, active, Msg.Back15)
+        library_icon_button(mut v, "previous", "Back ${talk_core.seek_back_seconds} seconds", "gobackward.15", skip_size, false, active, Msg.Back15)
         library_icon_button(mut v, "toggle", label, play_icon, play_size, true, active || selection is .Some, toggle)
-        library_icon_button(mut v, "next", "Forward 15 seconds", "goforward.15", skip_size, false, active, Msg.Forward15)
+        library_icon_button(mut v, "next", "Forward ${talk_core.seek_forward_seconds} seconds", "goforward.30", skip_size, false, active, Msg.Forward30)
     })
 }
 
@@ -4148,7 +4178,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Skip => s.pending = .Some(.Skip)
         .Next => s.pending = .Some(.Next)
         .Back15 => s.pending = .Some(.Back15)
-        .Forward15 => s.pending = .Some(.Forward15)
+        .Forward30 => s.pending = .Some(.Forward30)
         .ReadClipboard => s.pending = .Some(.ReadClipboard)
         .OpenFile => s.pending = .Some(.OpenFile)
         .ImportBook => s.pending = .Some(.ImportBook)

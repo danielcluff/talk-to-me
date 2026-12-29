@@ -87,27 +87,25 @@ test "time seek crosses sentence gaps and waits for synthesis while paused" {
     r.model_load_ok(4u32, 1u32, [])
     let first = Vec.new<f32>()
     let second = Vec.new<f32>()
-    for i in 0..40u64 {
-        first.push(i.to_f32())
-        second.push(100.0 + i.to_f32())
-    }
+    for i in 0..80u64 { first.push(i.to_f32()) }
+    for i in 0..120u64 { second.push(100.0 + i.to_f32()) }
     assert r.store_audio(id, 0u64, move first)
     r.command(.Pause)
-    r.command(.Forward15)
+    r.command(.SeekForward { seconds: seek_forward_seconds })
     assert r.cursor_chunk == 1u64 && r.player_snapshot().seeking
     assert must_work(r).index == 1u64
     assert r.store_audio(id, 1u64, move second)
-    assert r.cursor_chunk == 1u64 && r.cursor_sample == 19u64 && !r.player_snapshot().seeking
+    assert r.cursor_chunk == 1u64 && r.cursor_sample == 39u64 && !r.player_snapshot().seeking
     let out: [f32; 1] = [0.0]
     assert r.pull(mut out, 1u64) == 0u64
     r.command(.Resume)
-    assert r.pull(mut out, 1u64) == 1u64 && out[0] == 119.0
+    assert r.pull(mut out, 1u64) == 1u64 && out[0] == 139.0
     r.command(.Back15)
-    assert r.cursor_chunk == 0u64 && r.cursor_sample == 1u64
-    assert r.pull(mut out, 1u64) == 1u64 && out[0] == 1.0
-    r.command(.Forward15)
-    assert r.cursor_chunk == 1u64 && r.cursor_sample == 21u64
-    r.command(.Forward15)
+    assert r.cursor_chunk == 0u64 && r.cursor_sample == 61u64
+    assert r.pull(mut out, 1u64) == 1u64 && out[0] == 61.0
+    r.command(.SeekForward { seconds: seek_forward_seconds })
+    assert r.cursor_chunk == 1u64 && r.cursor_sample == 101u64
+    r.command(.SeekForward { seconds: seek_forward_seconds })
     assert !r.player_snapshot().seeking
     assert r.pull(mut out, 1u64) == 0u64 && r.current is .None
 }

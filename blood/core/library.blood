@@ -16,6 +16,7 @@ pub struct LibraryItem {
     source_path: str = ""
     added_ms: i64 = 0
     updated_ms: i64 = 0
+    last_played_ms: i64 = 0
     sections: Vec<LibrarySection> = []
     /// Number of chunks begun so far (the last begun chunk is progress - 1).
     progress_chunks: u64 = 0

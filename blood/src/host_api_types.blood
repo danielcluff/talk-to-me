@@ -216,6 +216,7 @@ pub struct LibraryItemBody {
     source_path: str = ""
     added_ms: i64 = 0
     updated_ms: i64 = 0
+    last_played_ms: i64 = 0
     progress_chunks: u64 = 0
     total_chunks: u64 = 0
     finished: bool = false

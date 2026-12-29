@@ -22,6 +22,7 @@ test "library import progress resume and persistence" {
             .Err(_) => { assert false; LibraryItemBody {} }
         }
         assert imported.id == "b1" && imported.title == "Test Book"
+        assert imported.last_played_ms == 0i64
         assert imported.total_chunks == 7u64
         assert imported.sections.len() == 3u64
         assert imported.sections[0u64].title == "Test Book"
@@ -60,6 +61,7 @@ test "library import progress resume and persistence" {
         let list = library_list_body(h)
         assert list.items.len() == 1u64
         assert list.items[0u64].progress_chunks == 3u64
+        assert list.items[0u64].last_played_ms > 0i64
         assert !list.items[0u64].finished
 
         // Stopping partway through chunk 3 and continuing rewinds one sentence for context.
@@ -78,18 +80,21 @@ test "library import progress resume and persistence" {
         assert chapter_continue.start_chunk == 1u64
         assert library_list_body(h).items[0u64].progress_chunks == 3u64
 
-        // Re-importing the same source preserves the saved position.
+        let last_played = library_list_body(h).items[0u64].last_played_ms
+        // Re-importing the same source preserves the saved position and listening date.
         let reimported = match import_library_path(h, book_path) {
             .Ok(v) => v,
             .Err(_) => { assert false; LibraryItemBody {} }
         }
         assert reimported.id == "b1" && reimported.progress_chunks == 3u64
+        assert reimported.last_played_ms == last_played
 
         flush_library_if_dirty(h)
         let loaded = load_library(paths)
         assert loaded.items.len() == 1u64
         assert loaded.items[0u64].id == "b1"
         assert loaded.items[0u64].progress_chunks == 3u64
+        assert loaded.items[0u64].last_played_ms == last_played
         assert loaded.items[0u64].sections[1u64].title == "Chapter One"
 
         // Replaying a chapter starts at that chapter's first sentence and resets saved

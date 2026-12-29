@@ -67,6 +67,7 @@ priv fn library_item_body(item: talk_core.LibraryItem) -> LibraryItemBody {
         source_path: item.source_path.clone(),
         added_ms: item.added_ms,
         updated_ms: item.updated_ms,
+        last_played_ms: item.last_played_ms,
         progress_chunks: item.progress_chunks,
         total_chunks: total,
         finished: item.finished,
@@ -489,7 +490,8 @@ pub fn play_library_item(h: HostHandle, id: str, from_start: bool, section: Opti
                                 source: talk_core.Source { app: "library", label: title, session: id.clone() },
                                 policy: .Interrupt,
                             }
-                            st.runtime.set_clock(now_wall_ms(), now_mono_ms())
+                            let now = now_wall_ms()
+                            st.runtime.set_clock(now, now_mono_ms())
                             let spoken: Option<talk_core.SpeakResult> = try {
                                 .Some(st.runtime.speak(req)?)
                             } catch {
@@ -497,6 +499,8 @@ pub fn play_library_item(h: HostHandle, id: str, from_start: bool, section: Opti
                             }
                             match spoken {
                                 .Some(talk_core.SpeakResult.Queued { id: job_id, chunks: _, position: _ }) => {
+                                    st.library.items[idx].last_played_ms = now
+                                    st.library_dirty = true
                                     st.library_jobs.push(LibraryJob { job_id, item_id: id.clone(), start_chunk: start_final })
                                     .Ok { value: LibraryPlayResult { ok: true, job_id: "j_${job_id}", start_chunk: start_final, total_chunks: total } }
                                 }

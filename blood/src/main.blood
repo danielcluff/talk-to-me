@@ -2628,24 +2628,37 @@ fn library_transport(s: State, width: f32, mut v: ui.View<Msg>) {
     let state = if s.player.seeking { "Seeking…" }
         else if active { if s.player.state == "paused" { "Paused" } else { "Now Playing" } }
         else if summary == "Idle" { "Nothing playing" } else { summary }
-    v.text_box("transport_status", state, .Fill, .Hug, muted_st)
-    if active {
+    let title = match current {
+        .Some(i) => s.library[i].title.clone(),
+        .None => if !active { "" }
+            else if s.player.label.len() > 0u64 { s.player.label.clone() }
+            else { source_name(s.player.app) },
+    }
+    let author = if current is .Some(i) { s.library[i].author.clone() } else { "" }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.text_box("transport_status", state, .Fill, .Fixed(18.0), muted_st)
+    v.col("playing_title_slot", ui.Box { w: .Fill, h: .Fixed(22.0), style: clip }, { mut v =>
+        if title.len() > 0u64 { playing_title(s, title, width, mut v) }
+    })
+    v.col("playing_author_slot", ui.Box { w: .Fill, h: .Fixed(18.0), style: clip }, { mut v =>
+        v.text_box("playing_author", author, .Fill, .Hug, muted_st)
+    })
+    v.col("playing_progress_slot", ui.Box { w: .Fill, h: .Fixed(6.0) }, { mut v =>
+        if current is .Some(i) {
+            ui.kit.progress_bar(mut v, "playing_progress", library_progress_fraction(s.library[i]), 0.0, .Dark)
+        }
+    })
+    v.row("playing_position_slot", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, style: clip }, { mut v =>
         if current is .Some(i) {
             let item = s.library[i]
-            playing_title(s, item.title, width, mut v)
-            if item.author.len() > 0u64 {
-                v.text_box("playing_author", item.author, .Fill, .Hug, muted_st)
-            }
-            ui.kit.progress_bar(mut v, "playing_progress", library_progress_fraction(item), 0.0, .Dark)
-            v.text_box("playing_position", "${library_progress_percent_view(item)}% through book", .Fill, .Hug, muted_st)
+            let pct = library_progress_percent_view(item)
             if s.library_open_id != item.id {
-                ui.kit.button(mut v, "open_playing", "Open Playing Book", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.LibraryOpen(i))
+                ui.kit.button(mut v, "open_playing", "Open Playing Book · ${pct}%", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.LibraryOpen(i))
+            } else {
+                v.text_box("playing_position", "${pct}% through book", .Fill, .Hug, muted_st)
             }
-        } else {
-            let title = if s.player.label.len() > 0u64 { s.player.label.clone() } else { source_name(s.player.app) }
-            if title.len() > 0u64 { playing_title(s, title, width, mut v) }
         }
-    }
+    })
     let label = if active { if s.player.state == "paused" { "Resume" } else { "Pause" } } else { "Play" }
     let toggle = if !active && selection is .Some(i) { Msg.LibraryContinue(i) } else { Msg.Toggle }
     let play_icon = if active && s.player.state != "paused" { "pause.fill" } else { "play.fill" }
@@ -3749,7 +3762,7 @@ const LIBRARY_HEADING_PT: f32 = 21.0
 const LIBRARY_SIDEBAR_GUTTER: f32 = 16.0
 
 fn library_marquee_id() -> ui.Id {
-    ui.key("library_root").child("sidebar").child("sidebar_content").child("playing_marquee")
+    ui.key("library_root").child("sidebar").child("sidebar_content").child("playing_title_slot").child("playing_marquee")
 }
 
 fn library_browser_id() -> ui.Id {

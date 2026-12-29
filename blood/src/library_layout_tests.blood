@@ -82,3 +82,40 @@ test "Library selection opens book detail and keeps playback available" {
         assert scene.focused() == browser.child("query")
     }
 }
+
+test "Library transport and navigation keep their positions across playback states" {
+    let book = LibraryItemView {
+        id: "b1",
+        title: "The Longest Book Title in This Test and Several More Words",
+        author: "An Author with a Name That Might Wrap in the Sidebar",
+        progress_chunks: 1u64,
+        total_chunks: 3u64,
+    }
+    let state = State { host: talk_host.HostHandle { box_id: 0u64 }, library: [book] }
+    let scene = ui.Scene.open<Msg>(256u64, 1040.0, 720.0)
+    scene.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let side = ui.key("library_root").child("sidebar").child("sidebar_content")
+    let toggle = side.child("transport").child("toggle").child("action")
+    let nav = side.child("destination_0")
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let .Some(initial_toggle) = scene.slab.shown.find(toggle) else { assert false; return }
+    let .Some(initial_nav) = scene.slab.shown.find(nav) else { assert false; return }
+    let play_y = scene.slab.shown.presented[initial_toggle].y
+    let nav_y = scene.slab.shown.presented[initial_nav].y
+
+    for stage in 0..5u64 {
+        state.library_open_id = if stage == 1u64 { "b1" } else { "" }
+        state.reduce_motion = stage == 2u64
+        state.player = if stage == 4u64 { PlayerState {} }
+            else if stage == 3u64 { PlayerState { state: "playing", app: "clipboard", label: "Another long title from outside the Library that can scroll" } }
+            else { PlayerState { state: if stage == 2u64 { "paused" } else { "playing" }, app: "library", session: "b1" } }
+        scene.invalidate()
+        let _ = scene.step_with(state, mut sh, text, draw)
+        let .Some(play) = scene.slab.shown.find(toggle) else { assert false; return }
+        let .Some(destination) = scene.slab.shown.find(nav) else { assert false; return }
+        assert scene.slab.shown.presented[play].y == play_y
+        assert scene.slab.shown.presented[destination].y == nav_y
+    }
+}

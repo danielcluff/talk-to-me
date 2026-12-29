@@ -2272,9 +2272,9 @@ fn stepper(mut v: ui.View<Msg>, key: str, label: str, value: str, move dec: Msg,
     v.row(key, ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0 }, { mut v =>
         v.text("label", label, label_st)
         v.space()
-        ui.kit.button(mut v, "dec", "−", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, dec)
+        talktome.theme.button(mut v, "dec", "−", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, dec)
         v.text("value", value, value_st)
-        ui.kit.button(mut v, "inc", "+", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, inc)
+        talktome.theme.button(mut v, "inc", "+", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, inc)
     })
 }
 
@@ -2372,7 +2372,7 @@ fn import_feedback(s: State, mut v: ui.View<Msg>) {
     card(.Dark, mut v, "import_feedback", |mut v| {
         v.row("import_summary", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
             v.text_box("summary", s.import_result, .Fill, .Hug, title_st)
-            ui.kit.button(mut v, "dismiss", "Dismiss", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.DismissImportResult)
+            talktome.theme.button(mut v, "dismiss", "Dismiss", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.DismissImportResult)
         })
         if s.import_errors.len() > 0u64 {
             let rows = min_u64(3u64, s.import_errors.len())
@@ -2570,7 +2570,7 @@ fn library_transport(s: State, width: f32, mut v: ui.View<Msg>) {
             let item = s.library[i]
             let pct = library_progress_percent_view(item)
             if s.library_open_id != item.id {
-                ui.kit.button(mut v, "open_playing", "Open Playing Book · ${pct}%", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.LibraryOpen(i))
+                talktome.theme.button(mut v, "open_playing", "Open Playing Book · ${pct}%", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, Msg.LibraryOpen(i))
             } else {
                 v.text_box("playing_position", "${pct}% through book", .Fill, .Hug, muted_st)
             }
@@ -2671,13 +2671,13 @@ fn library_browse_toolbar(s: State, mut v: ui.View<Msg>) {
         library_icon_button(mut v, "add_to_library", "Add to Library", "plus", 36.0, true, true, Msg.ImportBook)
     })
     if s.library.len() == 0u64 { return }
-    ui.kit.field(mut v, "query", "Search title or author", s.library_search, .Dark, |move c| Msg.LibrarySearchEdit(move c))
+    talktome.theme.field(mut v, "query", "Search title or author", s.library_search, |move c| Msg.LibrarySearchEdit(move c))
     let filters: [str] = ["All", "In Progress", "Finished"]
-    ui.kit.segments(mut v, "status_filter", filters, s.library_filter, 242.0, .Dark, |i| Msg.LibraryFilter(i))
+    talktome.theme.segments(mut v, "status_filter", filters, s.library_filter, 242.0, |i| Msg.LibraryFilter(i))
     if !(s.library_browse is .Recent) {
         let sorts: [str] = ["Sort: Last Played", "Sort: Recently Added", "Sort: Title"]
         v.stack("sort_slot", ui.Box { w: .Fill, h: .Fixed(34.0) }, { mut v =>
-            ui.kit.select(mut v, "sort_picker", "Sort", sorts, .Some(s.library_sort), s.library_sort_open, .Dark, Msg.LibrarySortMenu, |i| Msg.LibrarySort(i))
+            talktome.theme.select(mut v, "sort_picker", "Sort", sorts, .Some(s.library_sort), s.library_sort_open, Msg.LibrarySortMenu, |i| Msg.LibrarySort(i))
         })
     }
 }
@@ -2699,7 +2699,7 @@ fn page_library_list(s: State, mut v: ui.View<Msg>) {
         v.text_box("empty", message, .Fill, .Hug, muted_st)
         if filtered {
             let label = if s.library_filter == 0u64 { "Clear Search" } else { "Clear Filters" }
-            ui.kit.button(mut v, "clear_empty", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryClearFilters)
+            talktome.theme.button(mut v, "clear_empty", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.LibraryClearFilters)
         }
         return
     }
@@ -2707,7 +2707,7 @@ fn page_library_list(s: State, mut v: ui.View<Msg>) {
         v.text_box("count", library_count_label(indices.len(), "document", "documents"), .Fill, .Hug, muted_st)
         if filtered {
             let label = if s.library_filter == 0u64 { "Clear Search" } else { "Clear Filters" }
-            ui.kit.button(mut v, "clear", label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryClearFilters)
+            talktome.theme.button(mut v, "clear", label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.LibraryClearFilters)
         }
     })
     for pos in 0..indices.len() {
@@ -2740,7 +2740,7 @@ fn library_overview(s: State, mut v: ui.View<Msg>) {
                     let active = library_item_active(s, item)
                     let action = if active { Msg.Toggle } else { Msg.LibraryContinue(i) }
                     let label = if active { if s.player.state == "paused" { "Resume" } else { "Pause" } } else { "Continue" }
-                    ui.kit.button(mut v, "listen", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, action)
+                    talktome.theme.button(mut v, "listen", label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, action)
                 })
             }
         })
@@ -2762,7 +2762,7 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, compact: bool,
     let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
 
     if compact {
-        ui.kit.button(mut v, "library_back", "‹ Browse", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.LibraryBack)
+        talktome.theme.button(mut v, "library_back", "‹ Browse", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.LibraryBack)
     }
 
     let active = library_item_active(s, item)
@@ -2792,10 +2792,10 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, compact: bool,
         v.row("book_hero_actions", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
             if active {
                 let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
-                ui.kit.button(mut v, "hero_toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, Msg.Toggle)
-                ui.kit.button(mut v, "hero_stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.Stop)
+                talktome.theme.button(mut v, "hero_toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, Msg.Toggle)
+                talktome.theme.button(mut v, "hero_stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, Msg.Stop)
                 if item.total_chunks > 1u64 {
-                    ui.kit.button(mut v, "hero_restart", "Start Over", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.LibraryStartOver(index))
+                    talktome.theme.button(mut v, "hero_restart", "Start Over", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, Msg.LibraryStartOver(index))
                 }
             } else {
                 let primary_label = if item.finished {
@@ -2805,9 +2805,9 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, compact: bool,
                 } else {
                     "Start Listening"
                 }
-                ui.kit.button(mut v, "hero_primary", primary_label, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, Msg.LibraryContinue(index))
+                talktome.theme.button(mut v, "hero_primary", primary_label, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, Msg.LibraryContinue(index))
                 if item.progress_chunks > 0u64 && !item.finished && item.total_chunks > 1u64 {
-                    ui.kit.button(mut v, "hero_restart", "Start Over", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, Msg.LibraryStartOver(index))
+                    talktome.theme.button(mut v, "hero_restart", "Start Over", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, Msg.LibraryStartOver(index))
                 }
             }
         })
@@ -2839,12 +2839,12 @@ fn page_library_book(s: State, index: u64, item: LibraryItemView, compact: bool,
                     v.text_box("title", "${si + 1u64}. ${sec.title}", .Fill, .Hug, name_st)
                     v.text("position", if is_current { "${sec_state} · ${count}" } else { count }, muted_st)
                 })
-                ui.kit.button(mut v, "sec_read_${si}", read_label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LibraryReadSection(index, si, replay))
+                talktome.theme.button(mut v, "sec_read_${si}", read_label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.LibraryReadSection(index, si, replay))
             })
         }
     })
     v.text("book_hint", "Continue rewinds one sentence for context. Chapter actions play from that point through the rest of the book.", muted_st)
-    ui.kit.button(mut v, "remove_book", "Remove from Library", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.LibraryRemove(index))
+    talktome.theme.button(mut v, "remove_book", "Remove from Library", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, Msg.LibraryRemove(index))
 }
 
 fn page_general(s: State, mut v: ui.View<Msg>) {
@@ -2862,15 +2862,15 @@ fn page_general(s: State, mut v: ui.View<Msg>) {
         v.row("code_blocks", ui.Box.hug(), { mut v =>
             v.text("label", "Code blocks", muted_st)
             v.space()
-            ui.kit.segments(mut v, "code_seg", modes, code_blocks_index(s.settings.code_blocks), 250.0, .Dark, |i| Msg.CodeBlocks(i))
+            talktome.theme.segments(mut v, "code_seg", modes, code_blocks_index(s.settings.code_blocks), 250.0, |i| Msg.CodeBlocks(i))
         })
         v.row("tables", ui.Box.hug(), { mut v =>
             v.text("label", "Tables", muted_st)
             v.space()
-            ui.kit.segments(mut v, "table_seg", modes, code_blocks_index(s.settings.tables), 250.0, .Dark, |i| Msg.Tables(i))
+            talktome.theme.segments(mut v, "table_seg", modes, code_blocks_index(s.settings.tables), 250.0, |i| Msg.Tables(i))
         })
         ui.kit.divider_h(mut v, "dv1", .Dark)
-        ui.kit.switch(mut v, "end_notice", "Say “End of document” after long reads", s.settings.end_notice, Msg.EndNotice(!s.settings.end_notice), .Dark)
+        talktome.theme.switch(mut v, "end_notice", "Say “End of document” after long reads", s.settings.end_notice, Msg.EndNotice(!s.settings.end_notice))
         stepper(mut v, "end_minutes", "Long read threshold (minutes)", "${s.settings.end_notice_minutes}", Msg.EndMinutes(-1), Msg.EndMinutes(1), t)
     })
 
@@ -2879,7 +2879,7 @@ fn page_general(s: State, mut v: ui.View<Msg>) {
         v.row("speed_row", ui.Box.hug(), { mut v =>
             v.text("label", "Speaking speed", muted_st)
             v.space()
-            ui.kit.slider(mut v, "speed_slider", "Speaking speed", s.settings.speed.to_f32(), ui.kit.SliderSpec { min: 0.5, max: 2.0, step: 0.1, width: 240.0 }, .Dark, |next| Msg.SpeedValue(next))
+            talktome.theme.slider(mut v, "speed_slider", "Speaking speed", s.settings.speed.to_f32(), ui.kit.SliderSpec { min: 0.5, max: 2.0, step: 0.1, width: 240.0 }, |next| Msg.SpeedValue(next))
             v.text("speed_val", speed_text(s.settings.speed), muted_st)
         })
         stepper(mut v, "idle_row", "Unload model after idle (minutes, 0 = never)", "${s.settings.idle_unload_minutes}", Msg.Idle(-5), Msg.Idle(5), t)
@@ -2888,9 +2888,9 @@ fn page_general(s: State, mut v: ui.View<Msg>) {
 
     card(.Dark, mut v, "app", |mut v| {
         v.text("heading", "App", heading_st)
-        ui.kit.switch(mut v, "login", "Launch at login", s.login_enabled, Msg.LaunchAtLogin(!s.login_enabled), .Dark)
+        talktome.theme.switch(mut v, "login", "Launch at login", s.login_enabled, Msg.LaunchAtLogin(!s.login_enabled))
         v.text("about", "This native app is drawn with Blood's own UI toolkit. Models and settings live in ~/Library/Application Support/TalkToMe.", muted_st)
-        ui.kit.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.Refresh)
+        talktome.theme.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Secondary }, Msg.Refresh)
     })
 
     card(.Dark, mut v, "cli", |mut v| {
@@ -2898,7 +2898,7 @@ fn page_general(s: State, mut v: ui.View<Msg>) {
         v.text("cli_desc", "The talktome command reads files and piped text, and controls playback from a terminal or an agent hook.", muted_st)
         v.text("cli_path", s.cli_path, muted_st)
         v.row("cli_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            ui.kit.button(mut v, "install_cli", if s.cli_installed { "Reinstall talktome in ~/.local/bin" } else { "Install talktome in ~/.local/bin" }, ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.InstallCLI)
+            talktome.theme.button(mut v, "install_cli", if s.cli_installed { "Reinstall talktome in ~/.local/bin" } else { "Install talktome in ~/.local/bin" }, ui.kit.ButtonStyle { kind: .Secondary }, Msg.InstallCLI)
             if s.cli_installed { ui.kit.badge(mut v, "cli_ok", "Linked", .Ok, .Dark) }
         })
         v.text("api", "API: http://127.0.0.1:${s.settings.port}", muted_st)
@@ -2941,9 +2941,9 @@ fn page_models(s: State, mut v: ui.View<Msg>) {
     v.text("title", "Models", title_st)
     v.text("subtitle", "Models run on this Mac. Nothing is downloaded until you choose to.", muted_st)
     v.row("folder_row", ui.Box.hug(), { mut v =>
-        ui.kit.button(mut v, "folder", "Show Models Folder", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ShowModelsFolder)
+        talktome.theme.button(mut v, "folder", "Show Models Folder", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ShowModelsFolder)
         v.space()
-        ui.kit.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.Refresh)
+        talktome.theme.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.Refresh)
     })
 
     if s.models.len() == 0u64 {
@@ -2977,7 +2977,7 @@ fn page_models(s: State, mut v: ui.View<Msg>) {
                             v.row("dl_row", ui.Box.hug(), { mut v =>
                                 v.text("dl_text", "Downloading ${d.done / 1_000_000u64} / ${d.total / 1_000_000u64} MB", muted_st)
                                 v.space()
-                                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelCancel(i))
+                                talktome.theme.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ModelCancel(i))
                             })
                         }
                     }
@@ -2994,8 +2994,8 @@ fn page_models(s: State, mut v: ui.View<Msg>) {
                         v.text("delete_desc", "This removes ${model_size_mb(if m.disk_bytes > m.size { m.disk_bytes } else { m.size })} MB of files from ${m.dir}. You can download it again later.${effect}", muted_st)
                         v.row("confirm", ui.Box { gap: 8.0, align: .Center }, { mut v =>
                             v.space()
-                            ui.kit.button(mut v, "no", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelDeleteCancel)
-                            ui.kit.button(mut v, "yes", "Delete", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ModelDeleteConfirm(i))
+                            talktome.theme.button(mut v, "no", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ModelDeleteCancel)
+                            talktome.theme.button(mut v, "yes", "Delete", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, Msg.ModelDeleteConfirm(i))
                         })
                     } else {
                         v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
@@ -3004,15 +3004,15 @@ fn page_models(s: State, mut v: ui.View<Msg>) {
                                 // cancel button is shown with the progress bar above
                             } else if !m.installed {
                                 let label = if m.recommended { "Download (Recommended)" } else { "Download" }
-                                ui.kit.button(mut v, "download", label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.ModelDownload(i))
+                                talktome.theme.button(mut v, "download", label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, Msg.ModelDownload(i))
                             } else {
                                 if m.active {
                                     v.text("in_use", "In use", muted_st)
                                 } else {
-                                    ui.kit.button(mut v, "use", model_use_label(kind), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelActivate(i))
+                                    talktome.theme.button(mut v, "use", model_use_label(kind), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ModelActivate(i))
                                 }
                                 v.space()
-                                ui.kit.button(mut v, "delete", "Delete…", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ModelDelete(i))
+                                talktome.theme.button(mut v, "delete", "Delete…", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, Msg.ModelDelete(i))
                             }
                         })
                         if !m.installed && m.download is .Some(d) && !d.active && d.error.len() > 0u64 {
@@ -3025,13 +3025,13 @@ fn page_models(s: State, mut v: ui.View<Msg>) {
                             v.text("dir", m.dir, mono_st)
                             v.space()
                             v.text("disk", "${model_size_mb(m.disk_bytes)} MB on disk", muted_st)
-                            ui.kit.button(mut v, "show_dir", "Show in Finder", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.ModelShowDir(i))
+                            talktome.theme.button(mut v, "show_dir", "Show in Finder", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.ModelShowDir(i))
                         })
                         if m.partial_bytes > 0u64 && !(m.download is .Some(d) && d.active) {
                             v.row("partial_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
                                 v.text("partial", "Unfinished download: ${model_size_mb(m.partial_bytes)} MB", warn_st)
                                 v.space()
-                                ui.kit.button(mut v, "clean", "Remove", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ModelClean(i))
+                                talktome.theme.button(mut v, "clean", "Remove", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ModelClean(i))
                             })
                         }
                     }
@@ -3060,7 +3060,7 @@ fn page_voices(s: State, mut v: ui.View<Msg>) {
         v.row("speed_row", ui.Box.hug(), { mut v =>
             v.text("label", "Speaking speed", muted_st)
             v.space()
-            ui.kit.slider(mut v, "speed_slider", "Speaking speed", s.settings.speed.to_f32(), ui.kit.SliderSpec { min: 0.5, max: 2.0, step: 0.1, width: 280.0 }, .Dark, |next| Msg.SpeedValue(next))
+            talktome.theme.slider(mut v, "speed_slider", "Speaking speed", s.settings.speed.to_f32(), ui.kit.SliderSpec { min: 0.5, max: 2.0, step: 0.1, width: 280.0 }, |next| Msg.SpeedValue(next))
             v.text("speed_val", speed_text(s.settings.speed), muted_st)
         })
     })
@@ -3068,7 +3068,7 @@ fn page_voices(s: State, mut v: ui.View<Msg>) {
     if s.voices.len() == 0u64 {
         card(.Dark, mut v, "empty", |mut v| {
             v.text("none", "Download a voice model first to pick a voice.", muted_st)
-            ui.kit.button(mut v, "goto_models", "Go to Models", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.Page(.Models))
+            talktome.theme.button(mut v, "goto_models", "Go to Models", ui.kit.ButtonStyle { kind: .Secondary }, Msg.Page(.Models))
         })
         return
     }
@@ -3103,8 +3103,8 @@ fn page_voices(s: State, mut v: ui.View<Msg>) {
                             v.text("meta", "${vo.accent} · ${vo.gender}", muted_st)
                             v.space()
                             if vo.default { ui.kit.badge(mut v, "cur", "Current", .Accent, .Dark) }
-                            ui.kit.button(mut v, "use", if vo.default { "Selected" } else { "Use" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: vo.default }, .Dark, Msg.VoiceUse(i))
-                            ui.kit.button(mut v, "play", "Preview", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.VoicePreview(i))
+                            talktome.theme.button(mut v, "use", if vo.default { "Selected" } else { "Use" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: vo.default }, Msg.VoiceUse(i))
+                            talktome.theme.button(mut v, "play", "Preview", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.VoicePreview(i))
                         })
                     }
                 }
@@ -3149,7 +3149,7 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
     v.text("subtitle", "Hear a short summary of each agent's report, then answer whether you want the whole thing.", muted_st)
 
     card(.Dark, mut v, "enable", |mut v| {
-        ui.kit.switch(mut v, "enabled", "Brief me on agent replies", b.enabled, Msg.BriefEnabled(!b.enabled), .Dark)
+        talktome.theme.switch(mut v, "enabled", "Brief me on agent replies", b.enabled, Msg.BriefEnabled(!b.enabled))
         v.text("hint", "Agents' end-of-turn hooks send long replies here; short replies are read in full. Files, selections and browser reads are always read in full.", muted_st)
     })
 
@@ -3159,7 +3159,7 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
         v.row("backend_row", ui.Box.hug(), { mut v =>
             v.text("label", "Use", muted_st)
             v.space()
-            ui.kit.segments(mut v, "backend_seg", backends, backend_index(b.backend), 460.0, .Dark, |i| Msg.BriefBackend(i))
+            talktome.theme.segments(mut v, "backend_seg", backends, backend_index(b.backend), 460.0, |i| Msg.BriefBackend(i))
         })
         if b.backend == "local" {
             let opts: Vec<str> = []
@@ -3170,23 +3170,23 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
             if opts.len() == 0u64 {
                 v.row("no_summary_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
                     v.text("no_summary", "No summary model downloaded yet.", muted_st)
-                    ui.kit.button(mut v, "goto_models", "Go to Models", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Page(.Models))
+                    talktome.theme.button(mut v, "goto_models", "Go to Models", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.Page(.Models))
                 })
             } else {
                 v.row("local_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
                     v.text("local_label", "Model", muted_st)
                     v.space()
                     let sel = summary_choice_index(s, b.model)
-                    ui.kit.select(mut v, "brief_local_select", "Choose a model", opts.view_of(), sel, s.open_brief_local, .Dark, Msg.BriefLocalModelMenu, |choice| Msg.BriefLocalModel(choice))
+                    talktome.theme.select(mut v, "brief_local_select", "Choose a model", opts.view_of(), sel, s.open_brief_local, Msg.BriefLocalModelMenu, |choice| Msg.BriefLocalModel(choice))
                 })
             }
         } else if b.backend == "ollama" {
             v.row("url_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-                ui.kit.field(mut v, "brief_model", "Model (empty = default)", s.brief_model, .Dark, |move c| Msg.BriefModelEdit(move c))
-                ui.kit.field(mut v, "brief_url", "Ollama URL", s.brief_url, .Dark, |move c| Msg.BriefUrlEdit(move c))
+                talktome.theme.field(mut v, "brief_model", "Model (empty = default)", s.brief_model, |move c| Msg.BriefModelEdit(move c))
+                talktome.theme.field(mut v, "brief_url", "Ollama URL", s.brief_url, |move c| Msg.BriefUrlEdit(move c))
             })
         } else {
-            ui.kit.field(mut v, "brief_model", "Model (empty = tool default)", s.brief_model, .Dark, |move c| Msg.BriefModelEdit(move c))
+            talktome.theme.field(mut v, "brief_model", "Model (empty = tool default)", s.brief_model, |move c| Msg.BriefModelEdit(move c))
         }
         let privacy = if b.backend == "codex" { "Reports are sent to OpenAI to be summarized." }
             else if b.backend == "claude" { "Reports are sent to Anthropic to be summarized." }
@@ -3198,16 +3198,16 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
         stepper(mut v, "timeout", "Give up after", "${b.timeout_seconds} s", Msg.BriefTimeout(-5), Msg.BriefTimeout(5), t)
         v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
             if b.backend != "local" {
-                ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.BriefSaveFields)
+                talktome.theme.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.BriefSaveFields)
             }
-            ui.kit.button(mut v, "test", "Test with a Sample Report", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.BriefTest)
+            talktome.theme.button(mut v, "test", "Test with a Sample Report", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, Msg.BriefTest)
         })
         v.text("test_hint", "Summarizes a made-up report and reads the briefing, question included.", muted_st)
     })
 
     card(.Dark, mut v, "answering", |mut v| {
         v.text("heading", "Answering", heading_st)
-        ui.kit.switch(mut v, "listen", "Listen for “yes” or “no” after the question", b.listen, Msg.BriefListen(!b.listen), .Dark)
+        talktome.theme.switch(mut v, "listen", "Listen for “yes” or “no” after the question", b.listen, Msg.BriefListen(!b.listen))
         stepper(mut v, "listen_secs", "Listen window", "${b.listen_seconds} s", Msg.BriefListenSeconds(-1), Msg.BriefListenSeconds(1), t)
         v.row("rec_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
             v.text("label", "Recognizer", muted_st)
@@ -3218,18 +3218,18 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
                 if m.kind == "listening" && m.installed { opts.push("${m.name} (local)") }
             }
             let sel: Option<u64> = .Some(listening_choice_index(s, b.recognizer))
-            ui.kit.select(mut v, "rec_select", "Recognizer", opts.view_of(), sel, s.open_recognizer, .Dark, Msg.BriefRecognizerMenu, |choice| Msg.BriefRecognizerChoice(choice))
+            talktome.theme.select(mut v, "rec_select", "Recognizer", opts.view_of(), sel, s.open_recognizer, Msg.BriefRecognizerMenu, |choice| Msg.BriefRecognizerChoice(choice))
         })
         v.text("rec_hint", "Local recognizers are downloaded on the Models page, under Listening.", muted_st)
         v.row("yes_row", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            ui.kit.field(mut v, "brief_yes", "Yes words (comma separated)", s.brief_yes, .Dark, |move c| Msg.BriefYesEdit(move c))
-            ui.kit.field(mut v, "brief_no", "No words (comma separated)", s.brief_no, .Dark, |move c| Msg.BriefNoEdit(move c))
-            ui.kit.button(mut v, "save_words", "Save Words", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.BriefWords)
+            talktome.theme.field(mut v, "brief_yes", "Yes words (comma separated)", s.brief_yes, |move c| Msg.BriefYesEdit(move c))
+            talktome.theme.field(mut v, "brief_no", "No words (comma separated)", s.brief_no, |move c| Msg.BriefNoEdit(move c))
+            talktome.theme.button(mut v, "save_words", "Save Words", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.BriefWords)
         })
         let note = if b.listen { "Say “yes” or “no” after the question, or use the Playback page buttons. Silence leaves the report in History and Read Last Full Report." } else { "Answer from the Playback page when the question appears." }
         v.text("note", note, muted_st)
         if b.listen && !(s.mic_status == 3i32 && s.speech_status == 3i32) {
-            ui.kit.button(mut v, "allow_voice", "Allow Microphone and Speech Recognition…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.BriefRequestPermissions)
+            talktome.theme.button(mut v, "allow_voice", "Allow Microphone and Speech Recognition…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.BriefRequestPermissions)
         }
     })
     if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
@@ -3246,14 +3246,14 @@ fn page_dictionary(s: State, mut v: ui.View<Msg>) {
     card(.Dark, mut v, "add", |mut v| {
         v.text("heading", "Add or correct a word", heading_st)
         v.row("fields", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            ui.kit.field(mut v, "from", "Written as (kubectl)", s.dict_from, .Dark, |move c| Msg.DictFromEdit(move c))
-            ui.kit.field(mut v, "to", "Say it as (cube control)", s.dict_to, .Dark, |move c| Msg.DictToEdit(move c))
+            talktome.theme.field(mut v, "from", "Written as (kubectl)", s.dict_from, |move c| Msg.DictFromEdit(move c))
+            talktome.theme.field(mut v, "to", "Say it as (cube control)", s.dict_to, |move c| Msg.DictToEdit(move c))
         })
         v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            ui.kit.switch(mut v, "case", "Case sensitive (Aa)", s.dict_case, Msg.DictCase(!s.dict_case), .Dark)
+            talktome.theme.switch(mut v, "case", "Case sensitive (Aa)", s.dict_case, Msg.DictCase(!s.dict_case))
             v.space()
             let can_add = s.dict_from.value.trim().len() > 0u64 && s.dict_to.value.trim().len() > 0u64
-            ui.kit.button(mut v, "add", "Add", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !can_add }, .Dark, Msg.DictAdd)
+            talktome.theme.button(mut v, "add", "Add", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !can_add }, Msg.DictAdd)
         })
     })
 
@@ -3267,8 +3267,8 @@ fn page_dictionary(s: State, mut v: ui.View<Msg>) {
                     v.text("word", "${e.from}  →  ${e.to}", v.style(ui.Style { color: .Some(t.text) }))
                     if e.case_sensitive { ui.kit.kbd(mut v, "case", "Aa", .Dark) }
                     v.space()
-                    ui.kit.button(mut v, "play", "Preview", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.DictPreview(i))
-                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.DictRemove(i))
+                    talktome.theme.button(mut v, "play", "Preview", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.DictPreview(i))
+                    talktome.theme.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, Msg.DictRemove(i))
                 })
             }
         })
@@ -3293,11 +3293,11 @@ fn page_history(s: State, mut v: ui.View<Msg>) {
         if s.confirm_clear_history {
             v.text("ask_clear", "Clear all saved history?", muted_st)
             v.space()
-            ui.kit.button(mut v, "yes_clear", "Clear", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ClearHistoryConfirm)
-            ui.kit.button(mut v, "no_clear", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ClearHistoryCancel)
+            talktome.theme.button(mut v, "yes_clear", "Clear", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, Msg.ClearHistoryConfirm)
+            talktome.theme.button(mut v, "no_clear", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ClearHistoryCancel)
         } else {
             v.space()
-            ui.kit.button(mut v, "clear", "Clear History…", ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled: finished.len() == 0u64 }, .Dark, Msg.ClearHistory)
+            talktome.theme.button(mut v, "clear", "Clear History…", ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled: finished.len() == 0u64 }, Msg.ClearHistory)
         }
     })
 
@@ -3322,8 +3322,8 @@ fn page_history(s: State, mut v: ui.View<Msg>) {
                     })
                     if j.has_text {
                         v.col("actions_${i}", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }, { mut v =>
-                            ui.kit.button(mut v, "replay", "Replay", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ReplayJob(j.id))
-                            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.CopyJob(j.id))
+                            talktome.theme.button(mut v, "replay", "Replay", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ReplayJob(j.id))
+                            talktome.theme.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.CopyJob(j.id))
                         })
                     } else {
                         v.text("gone", "Text no longer kept", muted_st)
@@ -3347,12 +3347,12 @@ fn integration_detail(i: u64) -> str {
 
 fn source_controls(s: State, mut v: ui.View<Msg>, index: u64, muted_st: ui.StyleId, allow_brief: bool) {
     let src = source_setting(s, index)
-    ui.kit.switch(mut v, "enabled", "Read its replies aloud", src.enabled, Msg.SourceEnabled(index, !src.enabled), .Dark)
+    talktome.theme.switch(mut v, "enabled", "Read its replies aloud", src.enabled, Msg.SourceEnabled(index, !src.enabled))
     if allow_brief && s.settings.briefing.enabled {
-        ui.kit.switch(mut v, "brief", "Brief me: summarize long replies and offer the full report", src.brief, Msg.SourceBrief(index, !src.brief), .Dark)
+        talktome.theme.switch(mut v, "brief", "Brief me: summarize long replies and offer the full report", src.brief, Msg.SourceBrief(index, !src.brief))
     }
     let announce_label = if index == 4u64 { "Say its name first" } else { "Say its name first, e.g. “${source_name_for_index(index)}, in my-project.”" }
-    ui.kit.switch(mut v, "announce", announce_label, src.announce, Msg.SourceAnnounce(index, !src.announce), .Dark)
+    talktome.theme.switch(mut v, "announce", announce_label, src.announce, Msg.SourceAnnounce(index, !src.announce))
     v.row("voice_row", ui.Box { align: .Center, gap: 8.0 }, { mut v =>
         v.text("voice_label", "Voice", muted_st)
         v.space()
@@ -3362,7 +3362,7 @@ fn source_controls(s: State, mut v: ui.View<Msg>, index: u64, muted_st: ui.Style
             opts.push("${vo.name} · ${vo.accent} ${vo.gender}")
         }
         let sel = voice_choice(s, src.voice)
-        ui.kit.select(mut v, "voice_select", "Default voice", opts.view_of(), sel, option_eq_u64(s.open_source_voice, index), .Dark, Msg.SourceVoiceMenu(index), |choice| Msg.SourceVoice(index, choice))
+        talktome.theme.select(mut v, "voice_select", "Default voice", opts.view_of(), sel, option_eq_u64(s.open_source_voice, index), Msg.SourceVoiceMenu(index), |choice| Msg.SourceVoice(index, choice))
     })
 }
 
@@ -3389,13 +3389,13 @@ fn page_sources(s: State, mut v: ui.View<Msg>) {
                 v.space()
                 if st.installed {
                     if i != 2u64 {
-                        ui.kit.button(mut v, "update", "Update", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.IntegrationInstall(i))
+                        talktome.theme.button(mut v, "update", "Update", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, Msg.IntegrationInstall(i))
                     }
-                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled: s.source_busy }, .Dark, Msg.IntegrationRemove(i))
+                    talktome.theme.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled: s.source_busy }, Msg.IntegrationRemove(i))
                 } else if !st.present {
                     v.text("missing", "Not found on this Mac", muted_st)
                 } else {
-                    ui.kit.button(mut v, "install", "Install", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.IntegrationInstall(i))
+                    talktome.theme.button(mut v, "install", "Install", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: s.source_busy }, Msg.IntegrationInstall(i))
                 }
             })
             v.text("detail", detail, muted_st)
@@ -3411,15 +3411,15 @@ fn page_sources(s: State, mut v: ui.View<Msg>) {
         v.text("desc", "Right-click a saved file in Explorer or on its tab and choose Read File with Talk to Me.", muted_st)
         v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
             if s.editor_vscode.len() > 0u64 {
-                ui.kit.button(mut v, "vscode", "Install in VS Code", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.InstallEditor(0))
+                talktome.theme.button(mut v, "vscode", "Install in VS Code", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, Msg.InstallEditor(0))
             }
             if s.editor_cursor.len() > 0u64 {
-                ui.kit.button(mut v, "cursor", "Install in Cursor", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, .Dark, Msg.InstallEditor(1))
+                talktome.theme.button(mut v, "cursor", "Install in Cursor", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.source_busy }, Msg.InstallEditor(1))
             }
             if s.editor_vscode.len() == 0u64 && s.editor_cursor.len() == 0u64 {
                 v.text("no_editors", "VS Code and Cursor were not found on this Mac.", muted_st)
             }
-            ui.kit.button(mut v, "vsix", "Show VSIX", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.ShowVsix)
+            talktome.theme.button(mut v, "vsix", "Show VSIX", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.ShowVsix)
         })
         if !s.cli_installed {
             v.text("cli_hint", "For the editor extension, first install the talktome command on the General page.", muted_st)
@@ -3431,7 +3431,7 @@ fn page_sources(s: State, mut v: ui.View<Msg>) {
             v.text("heading", "Browser", heading_st)
             if s.paired.len() > 0u64 { ui.kit.badge(mut v, "paired", "Paired", .Ok, .Dark) }
             v.space()
-            ui.kit.button(mut v, "folder", "Show Extension Folder", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ShowExtensionFolder)
+            talktome.theme.button(mut v, "folder", "Show Extension Folder", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ShowExtensionFolder)
         })
         v.text("desc", "Reads pages, selections and ChatGPT or Claude replies through the same queue, highlighting each sentence as it's spoken.", muted_st)
         v.text("steps", "Install: open chrome://extensions (or Brave, Edge, Arc), turn on Developer mode, click Load unpacked and pick the folder that opens (~/Library/Application Support/TalkToMe/browser-extension). Open the extension's popup and click Connect; Talk to Me asks you to allow it. After an app update, click Show Extension Folder again and reload the extension.", muted_st)
@@ -3440,7 +3440,7 @@ fn page_sources(s: State, mut v: ui.View<Msg>) {
             v.row_ix(i, ui.Box { align: .Center, gap: 8.0 }, { mut v =>
                 v.text("origin", origin, body_st)
                 v.space()
-                ui.kit.button(mut v, "forget", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.ForgetPaired(i))
+                talktome.theme.button(mut v, "forget", "Remove", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, Msg.ForgetPaired(i))
             })
         }
         ui.kit.divider_h(mut v, "div", .Dark)
@@ -3472,7 +3472,7 @@ fn page_permissions(s: State, mut v: ui.View<Msg>) {
             v.text("name", "Accessibility", row_st)
             v.space()
             ui.kit.badge(mut v, "access_b", if s.access_ok { "Granted" } else { "Not granted" }, if s.access_ok { .Ok } else { .Warn }, .Dark)
-            ui.kit.button(mut v, "access_btn", if s.access_ok { "Open Settings…" } else { "Grant…" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PermissionAction(0))
+            talktome.theme.button(mut v, "access_btn", if s.access_ok { "Open Settings…" } else { "Grant…" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.PermissionAction(0))
         })
         v.text("access_d", "Reads the selected text in other apps, or copies it with ⌘C when an app doesn't share it.", muted_st)
         ui.kit.divider_h(mut v, "div1", .Dark)
@@ -3480,7 +3480,7 @@ fn page_permissions(s: State, mut v: ui.View<Msg>) {
             v.text("name", "Automation: Finder", row_st)
             v.space()
             ui.kit.badge(mut v, "finder_b", if s.finder_status == 0i32 { "Granted" } else if s.finder_status == 1i32 { "Denied" } else { "Not asked" }, if s.finder_status == 0i32 { .Ok } else { .Warn }, .Dark)
-            ui.kit.button(mut v, "finder_btn", if s.finder_status == 0i32 { "Open Settings…" } else { "Grant…" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PermissionAction(1))
+            talktome.theme.button(mut v, "finder_btn", if s.finder_status == 0i32 { "Open Settings…" } else { "Grant…" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.PermissionAction(1))
         })
         v.text("finder_d", finder_text, muted_st)
     })
@@ -3496,7 +3496,7 @@ fn page_permissions(s: State, mut v: ui.View<Msg>) {
             } else {
                 ui.kit.badge(mut v, "voice_b", "Not granted", .Warn, .Dark)
             }
-            ui.kit.button(mut v, "voice_btn", "Allow…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PermissionAction(2))
+            talktome.theme.button(mut v, "voice_btn", "Allow…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.PermissionAction(2))
         })
         v.text("detail", "Hears “yes” or “no” after a briefing asks whether you want the full report. Apple Speech recognition runs on this Mac.", muted_st)
         v.text("status", "Microphone: ${permission_label(s.mic_status, true)} · Speech Recognition: ${permission_label(s.speech_status, true)}", muted_st)
@@ -3527,21 +3527,21 @@ fn page_shortcuts(s: State, mut v: ui.View<Msg>) {
                 v.space()
                 if recording {
                     v.text("recording", "Press shortcut… (Esc cancels, Delete clears)", muted_st)
-                    ui.kit.button(mut v, "cancel_rec", "Cancel", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.StopHotkeyRecord)
+                    talktome.theme.button(mut v, "cancel_rec", "Cancel", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, Msg.StopHotkeyRecord)
                 } else {
                     if s.hotkey_labels[i] == "Not set" {
                         v.text("unset", "Not set", muted_st)
                     } else {
                         ui.kit.kbd(mut v, "kbd_${id}", s.hotkey_labels[i], .Dark)
                     }
-                    ui.kit.button(mut v, "record_${id}", "Record", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.HotkeyRecord(id.to_u64()))
+                    talktome.theme.button(mut v, "record_${id}", "Record", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.HotkeyRecord(id.to_u64()))
                 }
             })
         }
         ui.kit.divider_h(mut v, "hkdiv_end", .Dark)
         v.row("reset_row", ui.Box.hug(), { mut v =>
             v.space()
-            ui.kit.button(mut v, "reset_hotkeys", "Reset Defaults", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.HotkeysReset)
+            talktome.theme.button(mut v, "reset_hotkeys", "Reset Defaults", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.HotkeysReset)
         })
     })
 
@@ -3587,7 +3587,7 @@ fn draw_panel(s: State, mut v: ui.View<Msg>) {
         v.row("panel_head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
             v.text("brand", "Talk to Me", brand_st)
             v.space()
-            ui.kit.button(mut v, "hide", "Hide", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.HidePanel)
+            talktome.theme.button(mut v, "hide", "Hide", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.HidePanel)
         })
         if s.awaiting_answer {
             card(.Dark, mut v, "panel_answer", |mut v| {
@@ -3595,8 +3595,8 @@ fn draw_panel(s: State, mut v: ui.View<Msg>) {
                 let hint = if s.listening { "Listening for yes or no…" } else { "Answer here or press ⌥⇧R." }
                 v.text("hint", hint, muted_st)
                 v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-                    ui.kit.button(mut v, "yes", "Yes, Read It", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.Answer(true))
-                    ui.kit.button(mut v, "no", "No", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.Answer(false))
+                    talktome.theme.button(mut v, "yes", "Yes, Read It", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, Msg.Answer(true))
+                    talktome.theme.button(mut v, "no", "No", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.Answer(false))
                 })
             })
         }
@@ -3612,29 +3612,29 @@ fn draw_panel(s: State, mut v: ui.View<Msg>) {
             v.text("detail", detail, muted_st)
             v.row("transport", ui.Box { gap: 6.0, align: .Center }, { mut v =>
                 let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
-                ui.kit.button(mut v, "toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Toggle)
-                ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Stop)
-                ui.kit.button(mut v, "skip", "Skip", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Skip)
-                ui.kit.button(mut v, "next", "Next", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, .Dark, Msg.Next)
+                talktome.theme.button(mut v, "toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !player_active(s) }, Msg.Toggle)
+                talktome.theme.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, Msg.Stop)
+                talktome.theme.button(mut v, "skip", "Skip", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, Msg.Skip)
+                talktome.theme.button(mut v, "next", "Next", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !player_active(s) }, Msg.Next)
             })
         })
         card(.Dark, mut v, "panel_read", |mut v| {
             v.text("heading", "Read", heading_st)
             v.row("r1", ui.Box { gap: 6.0, align: .Center }, { mut v =>
-                ui.kit.button(mut v, "selection", "Read Selection", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ReadSelection)
-                ui.kit.button(mut v, "clipboard", "Clipboard", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.ReadClipboard)
+                talktome.theme.button(mut v, "selection", "Read Selection", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ReadSelection)
+                talktome.theme.button(mut v, "clipboard", "Clipboard", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.ReadClipboard)
             })
             v.row("r2", ui.Box { gap: 6.0, align: .Center }, { mut v =>
-                ui.kit.button(mut v, "file", "Open File…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.OpenFile)
+                talktome.theme.button(mut v, "file", "Open File…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.OpenFile)
                 if s.settings.briefing.enabled {
-                    ui.kit.button(mut v, "last", "Last Report", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.LastReport)
+                    talktome.theme.button(mut v, "last", "Last Report", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.LastReport)
                 }
             })
         })
         v.row("panel_footer", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
-            ui.kit.button(mut v, "panel_settings", "Settings", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.OpenSettings)
+            talktome.theme.button(mut v, "panel_settings", "Settings", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.OpenSettings)
             v.space()
-            ui.kit.button(mut v, "panel_quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, Msg.Quit)
+            talktome.theme.button(mut v, "panel_quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.Quit)
         })
         if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
     })
@@ -3668,8 +3668,8 @@ fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
             v.text("code", "Code: ${s.pending_pair_code}", mute_st_style)
             v.text("hint", "Allow it only if you just clicked Connect in the Talk to Me extension and it shows the same code.", mute_st_style)
             v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-                ui.kit.button(mut v, "deny", "Deny", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, Msg.PairDeny(pid))
-                ui.kit.button(mut v, "allow", "Allow", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, Msg.PairApprove(pid))
+                talktome.theme.button(mut v, "deny", "Deny", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.PairDeny(pid))
+                talktome.theme.button(mut v, "allow", "Allow", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, Msg.PairApprove(pid))
             })
         })
     }
@@ -3717,12 +3717,12 @@ fn draw_library_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
             for i in 0..destinations.len {
                 let destination = destinations[i]
                 let kind: ui.kit.ButtonKind = if s.library_browse == destination { .Primary } else { .Ghost }
-                ui.kit.button(mut v, "destination_${i}", library_browse_title(destination), ui.kit.ButtonStyle { kind, size: .Md, fill: true }, .Dark, Msg.LibraryBrowse(destination))
+                talktome.theme.button(mut v, "destination_${i}", library_browse_title(destination), ui.kit.ButtonStyle { kind, size: .Md, fill: true }, Msg.LibraryBrowse(destination))
                 v.describe(if s.library_browse == destination { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         })
         ui.kit.divider_h(mut v, "settings_divider", .Dark)
-        ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost, size: .Md, fill: true }, .Dark, Msg.Page(.General))
+        talktome.theme.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost, size: .Md, fill: true }, Msg.Page(.General))
     })
 }
 
@@ -3796,7 +3796,7 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
             v.text("side_mode", "Settings", side_meta_st)
             refresh_badge(s, mut v, t)
             v.spacer("nav_gap", .Fixed(1.0), .Fixed(10.0))
-            ui.kit.button(mut v, "back_to_library", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, fill: true, size: .Md }, .Dark, Msg.Page(.Library))
+            talktome.theme.button(mut v, "back_to_library", "‹ Library", ui.kit.ButtonStyle { kind: .Secondary, fill: true, size: .Md }, Msg.Page(.Library))
             v.spacer("nav_settings_gap", .Fixed(1.0), .Fixed(10.0))
             ui.kit.divider_h(mut v, "side_nav_div", .Dark)
             v.spacer("nav_settings_label_gap", .Fixed(1.0), .Fixed(8.0))
@@ -3807,13 +3807,13 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
                 let p = settings_pages[i]
                 let selected = s.page == p
                 let kind: ui.kit.ButtonKind = if selected { .Primary } else { .Ghost }
-                ui.kit.button(mut v, page_key(p), page_title(p), ui.kit.ButtonStyle { kind, fill: true, size: .Md }, .Dark, Msg.Page(p))
+                talktome.theme.button(mut v, page_key(p), page_title(p), ui.kit.ButtonStyle { kind, fill: true, size: .Md }, Msg.Page(p))
             }
             v.space()
             ui.kit.divider_h(mut v, "side_div", .Dark)
-            ui.kit.button(mut v, "side_quick", "Menu", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.QuickPanel)
-            ui.kit.button(mut v, "side_refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Refresh)
-            ui.kit.button(mut v, "side_quit", "Quit Talk to Me", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, Msg.Quit)
+            talktome.theme.button(mut v, "side_quick", "Menu", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, Msg.QuickPanel)
+            talktome.theme.button(mut v, "side_refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, Msg.Refresh)
+            talktome.theme.button(mut v, "side_quit", "Quit Talk to Me", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, Msg.Quit)
             if s.start_error.len() > 0u64 {
                 v.text("side_err", "Core not running", side_meta_st)
             }

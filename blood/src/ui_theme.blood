@@ -74,3 +74,124 @@ pub fn apply<Msg>(mut v: ui.View<Msg>) {
         v.decl.style[i] = slots[v.decl.style[i].to_u64()]
     }
 }
+
+/// Desaturated control surfaces, with brighter fill and edge as emphasis rises.
+const CONTROL_FILL: u32 = 0x222225u32
+const CONTROL_EDGE: u32 = 0x414147u32
+const CONTROL_HOVER: u32 = 0x2d2d32u32
+const CONTROL_PRESS: u32 = 0x333339u32
+const CONTROL_RADIUS: f32 = 7.0
+const CONTROL_LINE: f32 = 0.75
+
+priv fn control_chrome(old: ui.Style) -> ui.Style {
+    ui.Style {
+        radius: CONTROL_RADIUS
+        bg: .Some(ui.Color.from_rgb(CONTROL_FILL, 1.0))
+        border_w: CONTROL_LINE
+        border: .Some(ui.Color.from_rgb(CONTROL_EDGE, 1.0))
+        hover_bg: .Some(ui.Color.from_rgb(CONTROL_HOVER, 1.0))
+        pressed_bg: .Some(ui.Color.from_rgb(CONTROL_PRESS, 1.0))
+        ..old
+    }
+}
+
+/// Skin the kit's declared paint nodes while retaining its hit targets,
+/// keyboard routes, and accessibility descriptions. Paths are local to the
+/// nodes added by the immediately preceding kit call.
+priv fn restyle<Msg>(mut v: ui.View<Msg>, start: u64, id: ui.Id, skin: |ui.Style| -> ui.Style) {
+    for i in start..v.node_count() {
+        if v.decl.id[i] == id {
+            let old = v.decl.styles[v.decl.style[i].to_u64()]
+            v.decl.style[i] = v.decl.intern_style(ui.engine.NO_SLOT, skin(old))
+            return
+        }
+    }
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ui.kit.ButtonStyle, move msg: Msg) {
+    let start = v.node_count()
+    let id = v.scope_id().child(key)
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { radius: CONTROL_RADIUS, ..spec }, .Dark, move msg)
+    match spec.kind {
+        .Secondary => restyle(mut v, start, id, control_chrome)
+        .Ghost => restyle(mut v, start, id, |old| ui.Style {
+            hover_bg: .Some(ui.Color.from_rgb(CONTROL_HOVER, 1.0))
+            pressed_bg: .Some(ui.Color.from_rgb(CONTROL_PRESS, 1.0))
+            ..old
+        })
+        _ => {}
+    }
+}
+
+pub fn field<Msg>(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, send: |move ui.FieldChange| -> Msg) {
+    let t = palette()
+    let style = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0)
+        radius: CONTROL_RADIUS
+        focus_for: v.scope_id().child(key)
+        bg: .Some(t.bg)
+        color: .Some(t.text)
+        border_w: CONTROL_LINE
+        border: .Some(ui.Color.from_rgb(CONTROL_EDGE, 1.0))
+    })
+    v.text_field(key, label, f, .{ style }, |move c| send(move c))
+}
+
+pub fn select<Msg>(mut v: ui.View<Msg>, key: str, placeholder: str, options: [str], selected: Option<u64>, open: bool, move on_toggle: Msg, pick: |u64| -> Msg) {
+    let start = v.node_count()
+    let id = v.scope_id().child(key).child("trigger").child("action")
+    ui.kit.select(mut v, key, placeholder, options, selected, open, .Dark, move on_toggle, pick)
+    restyle(mut v, start, id, control_chrome)
+}
+
+pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, move msg: Msg) {
+    let start = v.node_count()
+    let track = v.scope_id().child(key).child("overlay").child("track")
+    ui.kit.switch_compact(mut v, key, label, checked, move msg, .Dark)
+    restyle(mut v, start, track, |old| ui.Style {
+        bg: .Some(ui.Color.from_rgb(CONTROL_EDGE, 1.0))
+        border_w: CONTROL_LINE
+        border: .Some(palette().subtle)
+        ..old
+    })
+    restyle(mut v, start, track.child("accent"), |old| ui.Style {
+        border_w: CONTROL_LINE
+        border: .Some(accent_ink().with_alpha(0.55))
+        ..old
+    })
+}
+
+pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, value: f32, spec: ui.kit.SliderSpec, on_change: |f32| -> Msg) {
+    let start = v.node_count()
+    let visual = v.scope_id().child(key).child("visual")
+    ui.kit.slider(mut v, key, label, value, spec, .Dark, on_change)
+    let track = visual.child("track_row").child("track")
+    restyle(mut v, start, track, |old| old.with_bg(ui.Color.from_rgb(CONTROL_EDGE, 1.0)))
+    restyle(mut v, start, track.child("fill"), |old| old.with_bg(accent_ink()))
+    restyle(mut v, start, visual.child("thumb_row").child("thumb"), |old| ui.Style {
+        // Paint a 14-point knob inside the kit's 16-point travel geometry.
+        scale: 0.875
+        border_w: CONTROL_LINE
+        border: .Some(palette().subtle)
+        shadow_alpha: 0.0
+        ..old
+    })
+}
+
+pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u64, width: f32, pick: |u64| -> Msg) {
+    let start = v.node_count()
+    let id = v.scope_id().child(key)
+    ui.kit.segments(mut v, key, labels, choice, width, .Dark, pick)
+    let edge = ui.Color.from_rgb(CONTROL_EDGE, 1.0)
+    restyle(mut v, start, id, |old| ui.Style {
+        border_w: CONTROL_LINE
+        border: .Some(edge)
+        ..old
+    })
+    restyle(mut v, start, id.child("rail").child("choice"), |old| ui.Style {
+        bg: .Some(ui.Color.from_rgb(CONTROL_PRESS, 1.0))
+        border_w: CONTROL_LINE
+        border: .Some(edge)
+        ..old
+    })
+}

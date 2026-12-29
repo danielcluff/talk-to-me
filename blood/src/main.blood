@@ -2650,10 +2650,13 @@ fn library_transport(s: State, width: f32, mut v: ui.View<Msg>) {
     let toggle = if !active && selection is .Some(i) { Msg.LibraryContinue(i) } else { Msg.Toggle }
     let play_icon = if active && s.player.state != "paused" { "pause.fill" } else { "play.fill" }
     v.spacer("transport_title_gap", .Fill, .Fixed(6.0))
-    v.row("transport", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .Center }, { mut v =>
-        library_icon_button(mut v, "previous", "Back 15 seconds", "gobackward.15", 42.0, false, active, Msg.Back15)
-        library_icon_button(mut v, "toggle", label, play_icon, 50.0, true, active || selection is .Some, toggle)
-        library_icon_button(mut v, "next", "Forward 15 seconds", "goforward.15", 42.0, false, active, Msg.Forward15)
+    let skip_size = 42.0
+    let play_size = 50.0
+    let gap = ((width - (2.0 * skip_size + play_size)) * 0.5).clamp(0.0, 12.0)
+    v.row("transport", ui.Box { w: .Fill, h: .Hug, gap, align: .Center, justify: .Center }, { mut v =>
+        library_icon_button(mut v, "previous", "Back 15 seconds", "gobackward.15", skip_size, false, active, Msg.Back15)
+        library_icon_button(mut v, "toggle", label, play_icon, play_size, true, active || selection is .Some, toggle)
+        library_icon_button(mut v, "next", "Forward 15 seconds", "goforward.15", skip_size, false, active, Msg.Forward15)
     })
 }
 

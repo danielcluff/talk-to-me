@@ -406,6 +406,12 @@ priv struct IntegrationStatuses {
 @derive(Copy, Eq)
 priv enum Page { Library, General, Models, Voices, Sources, Briefing, Dictionary, History, Shortcuts, Permissions, About }
 
+@derive(Copy, Eq)
+priv enum SettingsPresentation { Hidden, Overlay, Window }
+
+@derive(Copy)
+priv enum WindowTarget { Library, Settings }
+
 fn page_title(p: Page) -> str {
     match p {
         .Library => "Library"
@@ -523,12 +529,8 @@ priv enum Msg {
     Page(Page)
     Toggle
     Stop
-    Skip
-    Next
     Back15
     Forward30
-    ReadClipboard
-    OpenFile
     ImportBook
     LibraryContinue(u64)
     LibraryStartOver(u64)
@@ -596,8 +598,6 @@ priv enum Msg {
     BriefTimeout(i64)
     BriefListenSeconds(i64)
     BriefRequestPermissions
-    ReadSelection
-    LastReport
     SourcesRefresh
     IntegrationInstall(u64)
     IntegrationRemove(u64)
@@ -616,10 +616,9 @@ priv enum Msg {
     PermissionsRefresh
     PermissionAction(u64)
     LaunchAtLogin(bool)
-    QuickPanel
-    HidePanel
+    OpenLibrary
     OpenSettings
-    StartHotkeyRecord
+    CloseSettings
     StopHotkeyRecord
     HotkeyRecord(u64)
     HotkeysReset
@@ -629,8 +628,6 @@ priv enum Msg {
     BriefLocalModel(u64)
     BriefRecognizerMenu
     BriefRecognizerChoice(u64)
-    Hotkey(u32)
-    Quit
 }
 
 @derive(Copy)
@@ -645,7 +642,7 @@ priv enum LibraryBrowse { All, Favorites, Recent }
 
 priv struct State {
     host: talk_host.HostHandle
-    page: Page = .Library
+    page: Page = .General
     drop_active: bool = false
     player: PlayerState = PlayerState {}
     playing_title_started_ns: u64 = 0u64
@@ -711,8 +708,9 @@ priv struct State {
     speech_status: i32 = 0i32
     login_enabled: bool = false
     open_source_voice: Option<u64> = .None
-    panel_visible: bool = false
+    settings_presentation: SettingsPresentation = .Hidden
     window_visible: bool = false
+    foreground: Option<WindowTarget> = .None
     menu_requested: bool = false
     quit_requested: bool = false
     cli_installed: bool = false
@@ -1308,7 +1306,7 @@ fn hotkey_title(id: u32) -> str {
         3u32 => "Skip to the next item"
         4u32 => "Read clipboard"
         5u32 => "Read selection (also answers Yes to a briefing)"
-        6u32 => "Open the quick menu"
+        6u32 => "Open the menu bar menu"
         _ => "Read last full report"
     }
 }
@@ -1536,7 +1534,6 @@ fn import_library_files(mut s: State, paths: Vec<str>, mut buf: std.bytes.Bytes)
     }
     s.import_errors = move errors
     if succeeded > 0u64 && !player_active(s) {
-        s.page = .Library
         s.library_open_id = last_id.clone()
     }
 }
@@ -2270,15 +2267,6 @@ fn build_status_menu(s: State) -> str {
     std.json.encode(StatusMenuModel { items: items })
 }
 
-fn refresh_badge(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
-    let st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(t.muted) })
-    v.text("status", state_summary(s), st)
-    if s.player.model_state == "loaded" && s.player.model.len() > 0u64 {
-        let m = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
-        v.text("model", "Model: ${s.player.model}", m)
-    }
-}
-
 /// Settings rows share the card inset. Only the label expands, so controls
 /// stay on one trailing edge even when several rows use different widgets.
 fn setting_row(mut v: ui.View<Msg>, key: str, label: str, control_width: f32, control: |mut ui.View<Msg>| -> ()) {
@@ -2421,8 +2409,8 @@ fn library_find_index(s: State, id: str) -> Option<u64> {
 
 // A paint overlay still occupies a layout slot. Keep its parent height fixed
 // during the drag, just as the sort menu floats outside its trigger slot.
-fn drop_slot(s: State, mut v: ui.View<Msg>) {
-    let inset = if s.page is .Library { ui.Insets { left: 16.0, top: 10.0, right: 16.0, bottom: 0.0 } } else { ui.Insets.zero() }
+fn drop_slot(s: State, in_library: bool, mut v: ui.View<Msg>) {
+    let inset = if in_library { ui.Insets { left: 16.0, top: 10.0, right: 16.0, bottom: 0.0 } } else { ui.Insets.zero() }
     let slot_st = v.style(ui.Style { pad: inset })
     v.stack("drop_slot", ui.Box { w: .Fill, h: .Fixed(0.0), style: slot_st }, { mut v =>
         if s.drop_active { drop_banner(mut v) }
@@ -3374,8 +3362,8 @@ fn page_briefing(s: State, mut v: ui.View<Msg>) {
             v.text_box("hint", "Separate phrases with commas.", .Fill, .Hug, muted_st)
             talktome.theme.button(mut v, "save_words", "Save Phrases", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.BriefWords)
         })
-        let note = if b.listen { "Answer by voice after the question, or use the Quick Panel or menu bar." }
-            else { "Answer in the Quick Panel or from the menu bar when the question appears." }
+        let note = if b.listen { "Answer by voice after the question, or use the menu bar." }
+            else { "Answer from the menu bar when the question appears." }
         v.text_box("note", note, .Fill, .Hug, muted_st)
         if b.listen && !(s.mic_status == 3i32 && s.speech_status == 3i32) {
             talktome.theme.button(mut v, "allow_voice", "Allow Microphone and Speech Recognition…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.BriefRequestPermissions)
@@ -3684,6 +3672,23 @@ fn page_permissions(s: State, mut v: ui.View<Msg>) {
     if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
 }
 
+fn shortcut_keycap(mut v: ui.View<Msg>, key: str, label: str, width: f32, muted: bool) {
+    let t = talktome.theme.palette()
+    let fill = v.style(ui.Style {
+        bg: .Some(t.bg)
+        border: .Some(t.subtle.with_alpha(0.55))
+        border_w: 0.75
+        radius: 7.0
+    })
+    let text = v.style(ui.Style {
+        color: .Some(if muted { t.muted } else { t.text })
+        font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center)
+    })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(32.0), align: .Center, style: fill }, { mut v =>
+        v.text_box("label", label, .Fill, .Hug, text)
+    })
+}
+
 fn page_shortcuts(s: State, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
     let title_st = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -3703,17 +3708,12 @@ fn page_shortcuts(s: State, mut v: ui.View<Msg>) {
             v.row("hk_${id}", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }, { mut v =>
                 v.text("label", hotkey_title(id), row_st)
                 v.space()
-                if recording {
-                    v.text("recording", "Press shortcut…", muted_st)
-                    talktome.theme.button(mut v, "cancel_rec", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.StopHotkeyRecord)
-                } else {
-                    if s.hotkey_labels[i] == "Not set" {
-                        v.text("unset", "Not set", muted_st)
-                    } else {
-                        ui.kit.kbd(mut v, "kbd_${id}", s.hotkey_labels[i], .Dark)
-                    }
-                    talktome.theme.button(mut v, "record_${id}", "Record", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.HotkeyRecord(id.to_u64()))
-                }
+                let label = if recording { "Press shortcut…" } else { s.hotkey_labels[i] }
+                shortcut_keycap(mut v, "preview", label, 112.0, recording || label == "Not set")
+                v.row("action", ui.Box { w: .Fixed(96.0), align: .Center }, { mut v =>
+                    let action = if recording { Msg.StopHotkeyRecord } else { Msg.HotkeyRecord(id.to_u64()) }
+                    talktome.theme.button(mut v, "record", if recording { "Cancel" } else { "Record" }, ui.kit.ButtonStyle { kind: .Secondary, fill: true }, action)
+                })
             })
         }
         ui.kit.divider_h(mut v, "hkdiv_end", .Dark)
@@ -3727,13 +3727,13 @@ fn page_shortcuts(s: State, mut v: ui.View<Msg>) {
         v.text("heading", "Main Window", heading_st)
         let keys: [str] = ["⌘1", "⌘F", "⌘O", "⌘,"]
         let labels: [str] = ["Open Library", "Search Library", "Add to Library", "Settings"]
-        v.row("bindings", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-            for k in 0..keys.len() {
-                if k > 0u64 { v.space() }
-                ui.kit.kbd(mut v, "key_${k}", keys[k], .Dark)
-                v.text("label_${k}", labels[k], row_st)
-            }
-        })
+        for i in 0..keys.len() {
+            if i > 0u64 { ui.kit.divider_h(mut v, "binding_divider_${i}", .Dark) }
+            v.row("binding_${i}", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: 12.0 }, { mut v =>
+                v.text_box("label", labels[i], .Fill, .Hug, row_st)
+                shortcut_keycap(mut v, "key", keys[i], 112.0, false)
+            })
+        }
     })
     v.row("permissions", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, { mut v =>
         v.text_box("more", "Read Selection needs Accessibility access. Finder selections also need Automation.", .Fill, .Hug, muted_st)
@@ -3767,91 +3767,6 @@ fn page_about(s: State, mut v: ui.View<Msg>) {
     })
 }
 
-fn draw_panel(s: State, mut v: ui.View<Msg>) {
-    let t = talktome.theme.palette()
-    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let big_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_MEDIUM), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-
-    v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, Msg.Hotkey(6u32))
-    v.scroll("panel_root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: root_st }, { mut v =>
-        v.row("panel_head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }, { mut v =>
-            v.text("brand", "Talk to Me", brand_st)
-            v.space()
-            talktome.theme.button(mut v, "hide", "Hide", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.HidePanel)
-        })
-        if s.awaiting_answer {
-            card(.Dark, mut v, "panel_answer", |mut v| {
-                v.text("q", "Want the full report?", big_st)
-                let hint = if s.listening { "Listening for yes or no…" } else { "Answer here or press ⌥⇧R." }
-                v.text("hint", hint, muted_st)
-                v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-                    talktome.theme.button(mut v, "yes", "Yes, Read It", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, Msg.Answer(true))
-                    talktome.theme.button(mut v, "no", "No", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.Answer(false))
-                })
-            })
-        }
-        card(.Dark, mut v, "panel_player", |mut v| {
-            v.text_box("status", state_summary(s), .Fill, .Hug, big_st)
-            let pct: f32 = if player_active(s) && s.player.count > 0u64 {
-                ((s.player.index + 1u64).to_f32() / s.player.count.to_f32()).clamp(0.0, 1.0)
-            } else { 0.0 }
-            ui.kit.progress_bar(mut v, "progress", pct, 0.0, .Dark)
-            let detail = if player_active(s) {
-                "Segment ${s.player.index + 1u64} of ${s.player.count} · ${s.player.queued} queued"
-            } else { "${s.player.queued} queued" }
-            v.text("detail", detail, muted_st)
-            let active = player_active(s)
-            let toggle_label = if s.player.state == "paused" { "Resume" } else { "Pause" }
-            v.row("transport", ui.Box { gap: 6.0, align: .Center }, { mut v =>
-                talktome.theme.button(mut v, "toggle", toggle_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, fill: true, disabled: !active }, Msg.Toggle)
-                talktome.theme.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true, disabled: !active && s.player.queued == 0u64 }, Msg.Stop)
-            })
-            v.row("skip_controls", ui.Box { gap: 6.0, align: .Center }, { mut v =>
-                talktome.theme.button(mut v, "skip", "Skip Item", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true, disabled: !active }, Msg.Skip)
-                talktome.theme.button(mut v, "next", "Next Segment", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true, disabled: !active }, Msg.Next)
-            })
-        })
-        card(.Dark, mut v, "panel_read", |mut v| {
-            v.row("r1", ui.Box { gap: 6.0, align: .Center }, { mut v =>
-                let kind: ui.kit.ButtonKind = if player_active(s) || s.awaiting_answer { .Secondary } else { .Primary }
-                talktome.theme.button(mut v, "selection", "Read Selection", ui.kit.ButtonStyle { kind, size: .Sm, fill: true }, Msg.ReadSelection)
-                talktome.theme.button(mut v, "clipboard", "Read Clipboard", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, Msg.ReadClipboard)
-            })
-            v.row("r2", ui.Box { gap: 6.0, align: .Center }, { mut v =>
-                talktome.theme.button(mut v, "file", "Open File…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, Msg.OpenFile)
-                if s.settings.briefing.enabled {
-                    talktome.theme.button(mut v, "last", "Read Last Report", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, Msg.LastReport)
-                }
-            })
-        })
-        v.row("panel_footer", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
-            talktome.theme.button(mut v, "panel_settings", "Settings", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, Msg.OpenSettings)
-            v.space()
-            talktome.theme.button(mut v, "panel_quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, Msg.Quit)
-        })
-        if s.notice.len() > 0u64 { v.text("notice", s.notice, muted_st) }
-    })
-    talktome.theme.apply(mut v)
-}
-
-fn position_quick_panel(mut sh: ui.Window, w: f32, h: f32) needs { ui.WindowHost } {
-    let disp: Option<ui.DisplayMetrics> = match sh.display_at_pointer() {
-        .Some(dm) => .Some(dm)
-        .None => sh.window_display()
-    }
-    if disp is .Some(dm) {
-        let vis = dm.visible_rect()
-        if vis.w > 100.0 && vis.h > 100.0 {
-            let x = vis.x + vis.w - w - 16.0
-            let y = if dm.top_left_origin() { vis.y + 16.0 } else { vis.y + vis.h - h - 16.0 }
-            let _ = sh.set_panel_origin(x, y)
-        }
-    }
-    let _ = sh.set_window_level(ui.WindowLevel.Floating)
-}
-
 fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
     let mute_st_style = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
@@ -3873,19 +3788,23 @@ fn pair_prompt_card(s: State, mut v: ui.View<Msg>) {
 const LIBRARY_HEADING_PT: f32 = 21.0
 const LIBRARY_SIDEBAR_GUTTER: f32 = 16.0
 
+fn library_root_id() -> ui.Id {
+    ui.key("library_window").child("library_root")
+}
+
 fn library_marquee_id() -> ui.Id {
-    ui.key("library_root").child("sidebar").child("sidebar_content").child("playing_title_slot").child("playing_marquee")
+    library_root_id().child("sidebar").child("sidebar_content").child("playing_title_slot").child("playing_marquee")
 }
 
 fn library_browser_id() -> ui.Id {
-    ui.key("library_root").child("workspace").child("panes").child("browser")
+    library_root_id().child("workspace").child("panes").child("browser")
 }
 
 fn dismiss_library_sort_on_press(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.HostEvent) {
-    if !(s.page is .Library) || !s.library_sort_open || event.kind != ui.engine.EV_DOWN { return }
+    if s.settings_presentation is .Overlay || !s.library_sort_open || event.kind != ui.engine.EV_DOWN { return }
     let .Some(ui.Input.Down { x, y }) = event.input(0.0, 0.0) else { return }
     let shown = scene.slab.shown
-    let .Some(window) = shown.find(ui.key("library_root")) else { return }
+    let .Some(window) = shown.find(library_root_id()) else { return }
     if !shown.presented[window].contains(x, y) { return }
     let picker = library_browser_id().child("sort_slot").child("sort_picker")
     if shown.find(picker.child("trigger").child("action")) is .Some(trigger) && shown.presented[trigger].contains(x, y) { return }
@@ -3916,7 +3835,7 @@ fn draw_library_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
             }
         })
         ui.kit.divider_h(mut v, "settings_divider", .Dark)
-        talktome.theme.destination(mut v, "settings", "Settings", "gearshape", false, Msg.Page(.General))
+        talktome.theme.destination(mut v, "settings", "Settings", "gearshape", false, Msg.OpenSettings)
     })
 }
 
@@ -3944,7 +3863,7 @@ fn draw_library_view(s: State, mut v: ui.View<Msg>) {
                     library_notice_line(s, mut v)
                 })
             }
-            drop_slot(s, mut v)
+            drop_slot(s, true, mut v)
             v.row("panes", ui.Box { w: .Fill, h: .Fill }, { mut v =>
                 if !compact || selected is .None {
                     v.col("browser", ui.Box { w: browser_width, h: .Fill, gap: 10.0, style: browser_st }, { mut v =>
@@ -3979,21 +3898,14 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
     let t = talktome.theme.palette()
     let root_st = v.style(ui.Style { bg: .Some(t.bg) })
     let side_st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 16.0, top: 32.0, right: 16.0, bottom: 14.0 } })
-    let compact = v.height() < 640.0
-    let content_st = v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 24.0 } })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let content_st = v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 24.0, right: 24.0, bottom: 24.0 } })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(LIBRARY_HEADING_PT, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let side_meta_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
-    let status_st = v.style(ui.Style { clip_children: true })
 
     v.row("root", ui.Box { h: .Fill, style: root_st }, { mut v =>
         v.col("sidebar", ui.Box { w: .Fixed(200.0), h: .Fill, gap: 4.0, style: side_st }, { mut v =>
             v.text("brand", "Talk to Me", brand_st)
-            v.col("status", ui.Box { w: .Fill, h: .Fixed(if compact { 20.0 } else { 40.0 }), gap: 3.0, style: status_st }, { mut v =>
-                if compact { v.text("summary", state_summary(s), side_meta_st) }
-                else { refresh_badge(s, mut v, t) }
-            })
-            talktome.theme.destination(mut v, "back_to_library", "Library", "chevron.left", false, Msg.Page(.Library))
-            ui.kit.divider_h(mut v, "side_nav_div", .Dark)
+            v.spacer("brand_gap", .Fill, .Fixed(12.0))
             v.scroll("navigation", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }, { mut v =>
                 let pages: [Page] = [.General, .Models, .Voices, .Sources, .Briefing, .Dictionary, .History, .Shortcuts, .Permissions, .About]
                 let icons: [str] = ["slider.horizontal.3", "cpu", "waveform", "square.stack", "text.alignleft", "book", "clock", "keyboard", "lock.shield", "info.circle"]
@@ -4002,28 +3914,17 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
                     talktome.theme.destination(mut v, page_key(p), page_title(p), icons[i], s.page == p, Msg.Page(p))
                 }
             })
-            ui.kit.divider_h(mut v, "side_div", .Dark)
-            talktome.theme.destination(mut v, "side_quick", "Quick Panel", "rectangle.on.rectangle", false, Msg.QuickPanel)
-            if compact {
-                v.row("tools", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-                    talktome.theme.button(mut v, "side_refresh", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, Msg.Refresh)
-                    talktome.theme.button(mut v, "side_quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, Msg.Quit)
-                })
-            } else {
-                talktome.theme.destination(mut v, "side_refresh", "Refresh", "arrow.clockwise", false, Msg.Refresh)
-                talktome.theme.destination(mut v, "side_quit", "Quit Talk to Me", "power", false, Msg.Quit)
-            }
             if s.start_error.len() > 0u64 {
                 v.text("side_err", "Core not running", side_meta_st)
             }
         })
         v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: content_st }, { mut v =>
-            drop_slot(s, mut v)
+            drop_slot(s, false, mut v)
             pair_prompt_card(s, mut v)
             import_feedback(s, mut v)
             v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
                 match s.page {
-                    .Library => page_library_list(s, mut v)
+                    .Library => page_general(s, mut v)
                     .General => page_general(s, mut v)
                     .Models => page_models(s, mut v)
                     .Voices => page_voices(s, mut v)
@@ -4040,26 +3941,93 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
     })
 }
 
+fn draw_settings_overlay(s: State, mut v: ui.View<Msg>) {
+    let t = talktome.theme.palette()
+    let backdrop = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        frost: 0.40
+        bg: .Some(ui.Color.from_rgb(0x000000u32, 0.42))
+    })
+    let panel = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(t.bg)
+        radius: 14.0
+        border_w: 1.0
+        border: .Some(t.subtle.with_alpha(0.50))
+        clip_children: true
+        fade_enter: true
+        enter_dy: 8.0
+    })
+    let width = std.num.min<f32>(920.0, v.width() - 48.0)
+    let height = std.num.min<f32>(660.0, v.height() - 48.0)
+    v.stack("settings_overlay", ui.Box { w: .Fill, h: .Fill, style: backdrop }, { mut v =>
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(Msg.CloseSettings)
+        v.decorative()
+        v.col("center", ui.Box.fill(), { mut v =>
+            v.spacer("top", .Fixed(0.0), .Fill)
+            v.row("middle", ui.Box { w: .Fill, h: .Fixed(height) }, { mut v =>
+                v.spacer("left", .Fill, .Fixed(0.0))
+                v.col("panel", ui.Box { w: .Fixed(width), h: .Fill, style: panel }, { mut v =>
+                    v.describe_dialog()
+                    v.key(.Escape, ui.Mods {}, Msg.CloseSettings)
+                    draw_settings_view(s, mut v)
+                })
+                v.spacer("right", .Fill, .Fixed(0.0))
+            })
+            v.spacer("bottom", .Fixed(0.0), .Fill)
+        })
+    })
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
-    v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, Msg.Hotkey(1u32))
-    v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, Msg.Hotkey(2u32))
-    v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, Msg.Hotkey(3u32))
-    v.key(ui.KeyIn.Hotkey { id: 4u32 }, ui.Mods {}, Msg.Hotkey(4u32))
-    v.key(ui.KeyIn.Hotkey { id: 5u32 }, ui.Mods {}, Msg.Hotkey(5u32))
-    v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, Msg.Hotkey(6u32))
     v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, Msg.LibraryBrowse(.All)) // ⌘1
     v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods { cmd: true }, Msg.ImportBook) // ⌘O
     v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, Msg.OpenSettings) // ⌘,
     if s.library.len() > 0u64 {
         v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, Msg.LibraryFocusSearch) // ⌘F
     }
-    if s.page is .Library {
-        if s.library_sort_open { v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.LibrarySortMenu) }
+    if s.library_sort_open { v.key(.Escape, ui.Mods {}, Msg.LibrarySortMenu) }
+    // Keep the same Library subtree mounted behind Settings.
+    v.stack("library_window", ui.Box.fill(), { mut v =>
         draw_library_view(s, mut v)
-    } else {
-        draw_settings_view(s, mut v)
-    }
+        if s.settings_presentation is .Overlay { draw_settings_overlay(s, mut v) }
+    })
     talktome.theme.apply(mut v)
+}
+
+fn draw_settings(s: State, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, Msg.OpenLibrary) // ⌘1
+    v.key(ui.KeyIn.Char { ch: 119u32 }, ui.Mods { cmd: true }, Msg.CloseSettings) // ⌘W
+    draw_settings_view(s, mut v)
+    talktome.theme.apply(mut v)
+}
+
+fn show_library(mut s: State) {
+    if s.settings_presentation is .Overlay { close_settings(mut s) }
+    s.window_visible = true
+    s.foreground = .Some(.Library)
+    if !(s.pending is .Some(.StopHotkeyRecord)) { s.pending = .Some(.PageEntered(.Library)) }
+}
+
+fn show_settings(mut s: State, presentation: SettingsPresentation) {
+    s.settings_presentation = presentation
+    s.library_sort_open = false
+    if presentation is .Window { s.foreground = .Some(.Settings) }
+    s.pending = .Some(.PageEntered(s.page))
+}
+
+fn close_settings(mut s: State) {
+    s.settings_presentation = .Hidden
+    s.open_brief_local = false
+    s.open_recognizer = false
+    s.open_source_voice = .None
+    if s.recording_hotkey is .Some {
+        s.recording_hotkey = .None
+        s.pending = .Some(.StopHotkeyRecord)
+    }
 }
 
 fn handle_core_event(mut s: State, ev: CoreEvent, mut buf: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Threads, std.sys.Process, talk_host.EngineShim, talk_host.HostBridge, Bridge } {
@@ -4164,20 +4132,12 @@ fn handle_platform_event(mut s: State, ev: PlatformEvent, mut buf: std.bytes.Byt
         else if ev.action == "answer_no" { s.pending = .Some(.Answer(false)) }
         else if ev.action == "remove_job" { s.pending = .Some(.RemoveJob(ev.id)) }
         else if ev.action == "library" {
-            s.panel_visible = false
-            s.window_visible = true
-            s.page = .Library
-            s.pending = .Some(.PageEntered(.Library))
+            show_library(mut s)
         } else if ev.action == "settings" {
-            s.panel_visible = false
-            s.window_visible = true
-            s.page = .General
-            s.pending = .Some(.PageEntered(.General))
+            show_settings(mut s, .Window)
         } else if ev.action == "settings_models" {
-            s.panel_visible = false
-            s.window_visible = true
             s.page = .Models
-            s.pending = .Some(.PageEntered(.Models))
+            show_settings(mut s, .Window)
         } else if ev.action == "quit" {
             s.quit_requested = true
             s.pending = .None
@@ -4224,12 +4184,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Refresh => s.pending = .Some(.Refresh)
         .Toggle => s.pending = .Some(.Toggle)
         .Stop => s.pending = .Some(.Stop)
-        .Skip => s.pending = .Some(.Skip)
-        .Next => s.pending = .Some(.Next)
         .Back15 => s.pending = .Some(.Back15)
         .Forward30 => s.pending = .Some(.Forward30)
-        .ReadClipboard => s.pending = .Some(.ReadClipboard)
-        .OpenFile => s.pending = .Some(.OpenFile)
         .ImportBook => s.pending = .Some(.ImportBook)
         .LibraryContinue(i) => s.pending = .Some(.LibraryContinue(i))
         .LibraryStartOver(i) => s.pending = .Some(.LibraryStartOver(i))
@@ -4238,14 +4194,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .LibraryFavorite(i, favorite) => s.pending = .Some(.LibraryFavorite(i, favorite))
         .LibraryOpen(i) => {
             if i < s.library.len() {
-                s.page = .Library
                 s.library_open_id = s.library[i].id.clone()
                 s.library_sort_open = false
             }
             s.pending = .None
         }
         .LibraryBrowse(browse) => {
-            s.page = .Library
             if s.library_browse != browse {
                 s.library_search.set("")
                 s.library_filter = 0u64
@@ -4256,7 +4210,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.pending = .None
         }
         .LibraryBack => {
-            s.page = .Library
             s.library_open_id = ""
             s.library_sort_open = false
             s.pending = .None
@@ -4268,7 +4221,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.pending = .None
         }
         .LibraryFocusSearch => {
-            s.page = .Library
             s.library_open_id = ""
             s.library_sort_open = false
             let target = library_query_id()
@@ -4346,8 +4298,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .BriefTimeout(d) => s.pending = .Some(.BriefTimeout(d))
         .BriefListenSeconds(d) => s.pending = .Some(.BriefListenSeconds(d))
         .BriefRequestPermissions => s.pending = .Some(.BriefRequestPermissions)
-        .ReadSelection => s.pending = .Some(.ReadSelection)
-        .LastReport => s.pending = .Some(.LastReport)
         .SourcesRefresh => s.pending = .Some(.SourcesRefresh)
         .IntegrationInstall(i) => s.pending = .Some(.IntegrationInstall(i))
         .IntegrationRemove(i) => s.pending = .Some(.IntegrationRemove(i))
@@ -4369,9 +4319,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .PermissionsRefresh => s.pending = .Some(.PermissionsRefresh)
         .PermissionAction(kind) => s.pending = .Some(.PermissionAction(kind))
         .LaunchAtLogin(v) => s.pending = .Some(.LaunchAtLogin(v))
-        .QuickPanel => { s.panel_visible = !s.panel_visible; s.pending = .None }
-        .HidePanel => { s.panel_visible = false; s.pending = .None }
-        .OpenSettings => { s.panel_visible = false; s.window_visible = true; s.page = .General; s.pending = .Some(.PageEntered(.General)) }
+        .OpenLibrary => show_library(mut s)
+        .OpenSettings => show_settings(mut s, .Overlay)
+        .CloseSettings => close_settings(mut s)
         .SpeedValue(v) => {
             let rounded = (v.clamp(0.5, 2.0) * 10.0).round() / 10.0
             let next = rounded.to_f64()
@@ -4383,7 +4333,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.pending = .None
         }
         .ModelShowDir(i) => s.pending = .Some(.ModelShowDir(i))
-        .StartHotkeyRecord => s.pending = .Some(.StartHotkeyRecord)
         .StopHotkeyRecord => s.pending = .Some(.StopHotkeyRecord)
         .HotkeyRecord(id) => { s.recording_hotkey = .Some(id); s.pending = .Some(.StartHotkeyRecord) }
         .HotkeysReset => { s.recording_hotkey = .None; s.pending = .Some(.ResetHotkeys) }
@@ -4391,19 +4340,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .BriefLocalModel(i) => { s.open_brief_local = false; s.pending = .Some(.BriefLocalModel(i)) }
         .BriefRecognizerMenu => { s.open_recognizer = !s.open_recognizer; s.pending = .None }
         .BriefRecognizerChoice(i) => { s.open_recognizer = false; s.pending = .Some(.BriefRecognizerModel(i)) }
-        .Hotkey(id) => {
-            if id == 6u32 { s.panel_visible = !s.panel_visible }
-            s.pending = match id {
-                1u32 => .Some(.Toggle)
-                2u32 => .Some(.Stop)
-                3u32 => .Some(.Skip)
-                4u32 => .Some(.ReadClipboard)
-                5u32 => .Some(.ReadSelection)
-                7u32 => .Some(.LastReport)
-                _ => .None
-            }
-        }
-        .Quit => { s.quit_requested = true; s.pending = .None }
+
     }
     cmds
 }
@@ -4436,18 +4373,18 @@ pub fn main() -> u8 {
         // window is actually shown.
         let _ = sh.set_dock_icon_visible(false)
         let _ = Bridge.btm_status_init()
-        let _ = Bridge.btm_drop_install()
         init_hotkeys(mut state)
         let wake: Option<ui.FdWake> = sh.watch_fd(Bridge.btm_wake_fd(), 0u32)
 
         let w = ui.Scene.open<Msg>(1024u64, 1040.0, 720.0)
-        let panel_sh = ui.Window.open(380.0, 400.0, "Talk to Me Quick", .Dark, ui.SurfaceMode.FloatingPanel { start_hidden: true, focus: ui.PanelFocus.Activating, min_w_pt: 340.0, min_h_pt: 300.0 })
-        if panel_sh.is_open() { position_quick_panel(mut panel_sh, 380.0, 400.0) }
-        let panel_w = ui.Scene.open_in<Msg>(2u64, 512u64, 380.0, 400.0)
-        let panel_was_visible = false
+        let settings_sh = ui.Window.open(900.0, 660.0, "Talk to Me Settings", .Dark, ui.SurfaceMode.Standard { start_hidden: true })
+        if settings_sh.is_open() { let _ = settings_sh.set_min_size(800.0, 500.0) }
+        let _ = Bridge.btm_drop_install()
+        let settings_scene = ui.Scene.open_in<Msg>(2u64, 1024u64, 900.0, 660.0)
+        let settings_was_visible = false
         let window_was_visible = false
         let dock_visible = false
-        let panel_ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
+        let settings_ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
         w.invalidate()
         let text = ui.OutlineText { advance: 8.2 }
         let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
@@ -4476,15 +4413,19 @@ pub fn main() -> u8 {
                 state.pending = .None
                 perform(mut state, act, mut api_buf, mut sel_buf, sh)
                 w.invalidate()
+                settings_scene.invalidate()
             }
             let active_dl_now = has_active_download(state)
-            if (active_dl_now || state.page is .Permissions) && now >= next_refresh {
+            let permissions_visible = !(state.settings_presentation is .Hidden) && state.page is .Permissions
+            if (active_dl_now || permissions_visible) && now >= next_refresh {
                 if active_dl_now {
                     refresh_models(mut state, mut api_buf)
+                    settings_scene.invalidate()
                     w.invalidate()
                 }
-                if state.page is .Permissions {
+                if permissions_visible {
                     refresh_permissions(mut state)
+                    settings_scene.invalidate()
                     w.invalidate()
                 }
                 next_refresh = now + if active_dl_now { 500_000_000u64 } else { 1_000_000_000u64 }
@@ -4526,7 +4467,7 @@ pub fn main() -> u8 {
                     had_event = true
                 }
             }
-            if had_event { w.invalidate() }
+            if had_event { w.invalidate(); settings_scene.invalidate() }
 
             let want_mode: i32 = if state.listening { 2i32 } else if state.player.state == "playing" { 1i32 } else { 0i32 }
             let want_dim: i32 = if state.models.len() > 0u64 && !has_installed_voice(state) { 1i32 } else { 0i32 }
@@ -4547,27 +4488,26 @@ pub fn main() -> u8 {
                 Bridge.btm_status_menu_show()
             }
 
-            let want_dock = state.window_visible || state.panel_visible
+            let settings_visible = state.settings_presentation is .Window && settings_sh.is_open()
+            let want_dock = state.window_visible || settings_visible
             if want_dock && !dock_visible {
                 let _ = sh.set_dock_icon_visible(true)
                 dock_visible = true
             }
 
-            if state.panel_visible != panel_was_visible {
-                panel_was_visible = state.panel_visible
-                if panel_sh.is_open() {
-                    panel_sh.set_visible(panel_was_visible)
-                    if panel_was_visible { panel_w.invalidate() }
-                }
-            }
-
-            if state.window_visible != window_was_visible {
+            // set_visible(true) also makes the specific Blood window key and
+            // activates the app, including when the window was already open.
+            let target = state.foreground
+            state.foreground = .None
+            if state.window_visible != window_was_visible || target is .Some(.Library) {
                 window_was_visible = state.window_visible
                 sh.set_visible(window_was_visible)
-                if window_was_visible {
-                    w.invalidate()
-                    Bridge.btm_activate_app()
-                }
+                if window_was_visible { w.invalidate() }
+            }
+            if settings_visible != settings_was_visible || target is .Some(.Settings) {
+                settings_was_visible = settings_visible
+                settings_sh.set_visible(settings_visible)
+                if settings_visible { settings_scene.invalidate() }
             }
 
             if !want_dock && dock_visible {
@@ -4575,7 +4515,7 @@ pub fn main() -> u8 {
                 dock_visible = false
             }
 
-            let library_visible = state.window_visible && state.page is .Library
+            let library_visible = state.window_visible
             if library_visible && !library_was_visible {
                 state.playing_title_started_ns = now
             }
@@ -4599,14 +4539,14 @@ pub fn main() -> u8 {
                     let _ = sh.present(mut w, kind, w.wants_frame())
                 }
             }
-            if panel_sh.is_open() && panel_was_visible {
-                let pkind = panel_w.step_with(state, mut panel_sh, text, draw_panel)
-                if !(pkind is ui.engine.FrameKind.Idle) {
-                    let _ = panel_sh.present(mut panel_w, pkind, panel_w.wants_frame())
+            if settings_visible {
+                let kind = settings_scene.step_host_with(state, mut settings_sh, draw_settings)
+                if !(kind is ui.engine.FrameKind.Idle) {
+                    let _ = settings_sh.present(mut settings_scene, kind, settings_scene.wants_frame())
                 }
             }
             let poll_now = std.perf.now_ns()
-            let wait_ms = if (state.window_visible && w.wants_frame()) || (panel_sh.is_open() && panel_was_visible && panel_w.wants_frame()) { 16u64 } else { 60_000u64 }
+            let wait_ms = if (state.window_visible && w.wants_frame()) || (settings_visible && settings_scene.wants_frame()) { 16u64 } else { 60_000u64 }
             let wait_ms = if state.window_visible && w.slab.shown.find(library_marquee_id()) is .Some {
                 min_u64(wait_ms, ms_until(marquee_frame, poll_now))
             } else { wait_ms }
@@ -4614,13 +4554,13 @@ pub fn main() -> u8 {
                 let speed_left = ms_until(state.speed_commit_ns, poll_now)
                 min_u64(wait_ms, if speed_left == 0u64 { 1u64 } else { speed_left })
             } else { wait_ms }
-            let wait_final = if has_active_download(state) || state.page is .Permissions {
+            let wait_final = if has_active_download(state) || permissions_visible {
                 let refresh_left = ms_until(next_refresh, poll_now)
                 min_u64(wait_timer, if refresh_left == 0u64 { 1u64 } else { refresh_left })
             } else { wait_timer }
             let ev: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
             let wait_poll = if state.pending is .Some(_) { 0u64 } else { wait_final }
-            let n_main = sh.poll_window(wait_poll, mut ev, mut w, text)
+            let n_main = sh.poll_window(if settings_visible && !state.window_visible { 0u64 } else { wait_poll }, mut ev, mut w, text)
             let keep_open = true
             for i in 0..n_main {
                 let hev = ev[i]
@@ -4630,12 +4570,12 @@ pub fn main() -> u8 {
                         break
                     }
                     state.window_visible = false
+                    if state.settings_presentation is .Overlay { close_settings(mut state) }
                     continue
                 }
                 if hev.kind == ui.EV_REOPEN {
-                    state.panel_visible = false
-                    state.window_visible = true
-                    w.invalidate()
+                    if !state.window_visible && state.settings_presentation is .Window { state.foreground = .Some(.Settings) }
+                    else { show_library(mut state) }
                     continue
                 }
                 if state.window_visible {
@@ -4648,15 +4588,35 @@ pub fn main() -> u8 {
             }
             if state.quit_requested || w.quit { keep_open = false }
             open = keep_open
-            if panel_sh.is_open() && panel_was_visible {
-                let pev: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut panel_ev_buf, 0u64, 32u64)
-                let _ = panel_sh.poll_inputs_with(0u64, mut pev, mut panel_w, mut state, text, draw_panel, on)
-                if state.quit_requested || panel_w.quit { open = false }
+            if open && settings_sh.is_open() {
+                let sev: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut settings_ev_buf, 0u64, 32u64)
+                let wait_settings = if settings_visible && !state.window_visible && state.foreground is .None && state.pending is .None { wait_poll } else { 0u64 }
+                let n_settings = settings_sh.poll_window(wait_settings, mut sev, mut settings_scene, text)
+                for i in 0..n_settings {
+                    let hev = sev[i]
+                    if hev.kind == ui.engine.EV_QUIT {
+                        if (hev.mods & ui.QUIT_APP) != 0u32 { open = false; break }
+                        if state.settings_presentation is .Window { close_settings(mut state) }
+                        continue
+                    }
+                    if hev.kind == ui.EV_REOPEN {
+                        if state.settings_presentation is .Window { state.foreground = .Some(.Settings) }
+                        else { show_library(mut state) }
+                        continue
+                    }
+                    if state.settings_presentation is .Window {
+                        if !settings_sh.route_event_with(hev, mut settings_scene, mut state, draw_settings, on) {
+                            open = false
+                            break
+                        }
+                    }
+                }
+                if state.quit_requested || settings_scene.quit { open = false }
             }
         }
         if wake is .Some(w) { w.close() }
-        if panel_sh.is_open() { panel_sh.close() }
-        panel_w.close()
+        if settings_sh.is_open() { settings_sh.close() }
+        settings_scene.close()
         sh.close()
         w.close()
         talk_host.app_flush_exit(state.host)

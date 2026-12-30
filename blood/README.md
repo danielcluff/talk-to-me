@@ -87,29 +87,26 @@ cd blood && blood test .
   removed. A Now Playing strip and book-detail transport keep pause/resume,
   stop, skip and next controls visible. Re-importing the same file preserves
   its saved position.
-- **Settings** view: a separate full-window view reached from Library’s
-  **Settings…** button or the status menu, with a **‹ Library** back button
-  and its own sidebar (General, Models, Voices, Sources, Briefing, Dictionary,
-  History, Shortcuts, Permissions, About).
+- **Settings**: Library’s **Settings** button opens a centered overlay.
+  Click outside it or press Escape to return to Library. **Settings** in the
+  menu bar opens an independent window with the same pages.
 - **Menu bar status item** (native `NSStatusItem`, `LSUIElement` app): the
   waveform icon, with the listening dot during the briefing answer window.
-  The app launches tray-only: the main window is created hidden and not
-  rendered until **Library** or **Settings** is chosen; clicking the
+  The app launches with its windows hidden. **Library** and **Settings**
+  show or bring their respective window forward. Clicking the
   status item opens a native drop-down menu with live status, playback
   controls, read actions, queue management, Library, Settings and Quit.
-  Closing the main window hides it and keeps the app in the menu bar; Quit is
-  in the menu and Settings sidebar.
+  Closing either window keeps the app running in the menu bar. Quit is in the
+  status menu.
   It stays an accessory app (no Dock icon or Cmd-Tab entry) while its windows
   are hidden, and appears in Dock and Cmd-Tab with the app icon while a window
   is open. Reopening the app while running (Dock/reopen event) shows the main
   window.
-- **Quick menu** (`⌥⇧T`, status-item click, or sidebar button): the same
-  native drop-down menu offers playback, read selection/clipboard/file,
-  briefing answer controls, queue management, Settings… and Quit.
+- **Menu bar shortcut** (`⌥⇧T`): opens the native status menu.
 - **General**: continuous 0.5–2.0 speaking-speed slider, code block/table
   modes, end-of-document notice and threshold, idle unload, duplicate
   suppression, launch at login, and installing the `talktome` CLI into
-  `~/.local/bin`. First run selects Models for when the main window is opened
+  `~/.local/bin`. First run selects Models for when Settings is opened
   (still tray-only at launch; onboarding is a future feature).
 - **Models**: grouped catalog (Voices / Summaries / Listening) with
   installed/active/downloading state, download progress and failure text,

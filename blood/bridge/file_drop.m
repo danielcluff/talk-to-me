@@ -1,5 +1,5 @@
 /*
- * File drag-and-drop destination for the main Talk to Me window.
+ * File drag-and-drop destination for the Talk to Me Library and Settings windows.
  *
  * Blood's UI package draws the window, while this adapter registers its
  * content view for file URL drags. Dropped and hover events are queued for
@@ -139,18 +139,18 @@ static NSArray<NSString *> *btm_drop_file_paths(id<NSDraggingInfo> sender) {
 
 int32_t btm_drop_install(void) {
     if (!NSApp) return 0;
-    NSWindow *target = nil;
-    for (NSWindow *win in NSApp.windows) {
-        if ([win isKindOfClass:[NSPanel class]]) continue;
-        target = win;
-        break;
+    int32_t installed = 0;
+    for (NSWindow *window in NSApp.windows) {
+        if ([window isKindOfClass:[NSPanel class]]) continue;
+        if (![window.title isEqualToString:@"Talk to Me"] &&
+            ![window.title isEqualToString:@"Talk to Me Settings"]) continue;
+        NSView *root = window.contentView;
+        if (!root) continue;
+        if (![root isKindOfClass:[BtmDropRootView class]]) {
+            object_setClass(root, [BtmDropRootView class]);
+        }
+        [root registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+        installed++;
     }
-    if (!target) return 0;
-    NSView *root = target.contentView;
-    if (!root) return 0;
-    if (![root isKindOfClass:[BtmDropRootView class]]) {
-        object_setClass(root, [BtmDropRootView class]);
-    }
-    [root registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
-    return 1;
+    return installed;
 }

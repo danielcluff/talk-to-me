@@ -7,7 +7,7 @@ test "Library selection opens book detail and keeps playback available" {
         total_chunks: 4u64,
         sections: [LibrarySectionView { title: "Chapter One", chunks: 4u64 }],
     }
-    let root = ui.key("library_root")
+    let root = library_root_id()
     let panes = root.child("workspace").child("panes")
     let browser = panes.child("browser")
     let detail = panes.child("detail")
@@ -99,7 +99,7 @@ test "Library transport and navigation keep their positions across playback stat
     scene.prefer(.Instant)
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
-    let side = ui.key("library_root").child("sidebar").child("sidebar_content")
+    let side = library_root_id().child("sidebar").child("sidebar_content")
     let toggle = side.child("transport").child("toggle").child("action")
     let nav = side.child("destination_0")
     let _ = scene.step_with(state, mut sh, text, draw)
@@ -134,7 +134,7 @@ test "Now Playing titles hold at each end and move without pointer input" {
     scene.prefer(.Instant)
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
-    let slot = ui.key("library_root").child("sidebar").child("sidebar_content").child("playing_title_slot")
+    let slot = library_root_id().child("sidebar").child("sidebar_content").child("playing_title_slot")
     let line = library_marquee_id().child("track").child("playing_title")
     let _ = scene.step_with(state, mut sh, text, draw)
     let .Some(slot_index) = scene.slab.shown.find(slot) else { assert false; return }
@@ -179,7 +179,7 @@ test "Library responds to live resize across the compact breakpoint without losi
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
     let browser = library_browser_id()
-    let detail = ui.key("library_root").child("workspace").child("panes").child("detail")
+    let detail = library_root_id().child("workspace").child("panes").child("detail")
     let book = detail.child("book_b1")
     let widths: [f32] = [1040.0, 912.0, 911.0, 860.0, 912.0, 1040.0]
     for step in 0..2u64 {
@@ -220,7 +220,7 @@ test "Library search and clear remain interactive under the icons and scoped res
     let text = ui.OutlineText {}
     let _ = scene.step_with(state, mut sh, text, draw)
     let browser = library_browser_id()
-    let overview = ui.key("library_root").child("workspace").child("panes").child("detail").child("overview")
+    let overview = library_root_id().child("workspace").child("panes").child("detail").child("overview")
     let .Some(query) = scene.slab.shown.find(library_query_id()) else { assert false; return }
     let r = scene.slab.shown.presented[query]
     let x = r.x + 46.0
@@ -251,7 +251,7 @@ test "Library search and clear remain interactive under the icons and scoped res
     let _ = scene.step_with(state, mut sh, text, draw)
     let .Some(dropped) = scene.slab.shown.find(library_query_id()) else { assert false; return }
     assert scene.slab.shown.presented[dropped].y == r.y
-    let overlay = ui.key("library_root").child("workspace").child("drop_slot").child("drop_banner")
+    let overlay = library_root_id().child("workspace").child("drop_slot").child("drop_banner")
     let .Some(banner) = scene.slab.shown.find(overlay) else { assert false; return }
     let drop = scene.slab.shown.presented[banner]
     assert drop.h >= 36.0

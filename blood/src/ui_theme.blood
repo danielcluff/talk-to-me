@@ -1,4 +1,4 @@
-/// Shared colors for the desktop window and quick panel.
+/// Shared colors for the Library and Settings.
 namespace talktome.theme
 
 const BACKGROUND: u32 = 0x111113u32

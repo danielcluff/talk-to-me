@@ -20,8 +20,8 @@ test "Settings align controls at wide and minimum widths, independent of the pla
     let widths: [f32] = [1040.0, 860.0]
     for i in 0..widths.len {
         let width = widths[i]
-        scene.input_with(mut state, .Resize { width, height: 720.0 }, draw, on)
-        let _ = scene.step_with(state, mut sh, text, draw)
+        scene.input_with(mut state, .Resize { width, height: 720.0 }, draw_settings, on)
+        let _ = scene.step_with(state, mut sh, text, draw_settings)
         for j in 0..controls.len() {
             let .Some(node) = scene.slab.shown.find(controls[j]) else { assert false; return }
             let r = scene.slab.shown.presented[node]
@@ -32,7 +32,7 @@ test "Settings align controls at wide and minimum widths, independent of the pla
         state.player.model = "kokoro"
         state.player.model_state = "loaded"
         scene.invalidate()
-        let _ = scene.step_with(state, mut sh, text, draw)
+        let _ = scene.step_with(state, mut sh, text, draw_settings)
         let .Some(after) = scene.slab.shown.find(general) else { assert false; return }
         assert scene.slab.shown.presented[after].y == y
     }
@@ -52,14 +52,14 @@ test "All settings destinations are reachable and their content renders" {
     scene.prefer(.Instant)
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
-    let _ = scene.step_with(state, mut sh, text, draw)
+    let _ = scene.step_with(state, mut sh, text, draw_settings)
     let root = ui.key("root")
     let pages: [Page] = [.General, .Models, .Voices, .Sources, .Briefing, .Dictionary, .History, .Shortcuts, .Permissions, .About]
     for i in 0..pages.len() {
         let page = pages[i]
         let id = root.child("sidebar").child("navigation").child(page_key(page)).child("action")
-        scene.input_with(mut state, .Activate { id }, draw, on)
-        let _ = scene.step_with(state, mut sh, text, draw)
+        scene.input_with(mut state, .Activate { id }, draw_settings, on)
+        let _ = scene.step_with(state, mut sh, text, draw_settings)
         assert page_title(state.page) == page_title(page)
         let .Some(sem) = scene.a11y.node(id) else { assert false; return }
         assert (sem.flags & ui.SELECTED) != 0u8
@@ -69,34 +69,67 @@ test "All settings destinations are reachable and their content renders" {
     }
 }
 
-test "Settings opens the floating Quick Panel, with idle transport disabled and reading available" {
-    let state = State { host: talk_host.HostHandle { box_id: 0u64 }, page: .General }
+test "Library Settings is modal and a backdrop click restores the untouched Library" {
+    let state = State {
+        host: talk_host.HostHandle { box_id: 0u64 },
+        window_visible: true,
+        library: [LibraryItemView { id: "book", title: "Sample Book" }],
+        library_open_id: "book",
+    }
+    state.library_search.set("sample")
+    let scene = ui.Scene.open<Msg>(1024u64, 860.0, 560.0)
+    scene.prefer(.Instant)
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
-    let scene = ui.Scene.open<Msg>(512u64, 1040.0, 720.0)
-    scene.prefer(.Instant)
     let _ = scene.step_with(state, mut sh, text, draw)
-    let quick = ui.key("root").child("sidebar").child("side_quick").child("action")
-    scene.input_with(mut state, .Activate { id: quick }, draw, on)
-    assert state.panel_visible && !state.menu_requested
+    let library = library_root_id()
+    let button = library.child("sidebar").child("settings").child("action")
+    scene.input_with(mut state, .Activate { id: button }, draw, on)
+    assert state.settings_presentation is .Overlay
+    let _ = scene.step_with(state, mut sh, text, draw)
+    let overlay = ui.key("library_window").child("settings_overlay")
+    let panel = overlay.child("center").child("middle").child("panel")
+    let .Some(index) = scene.slab.shown.find(panel) else { assert false; return }
+    let rect = scene.slab.shown.presented[index]
+    assert rect.x > 0.0 && rect.y > 0.0 && rect.right() < 860.0 && rect.bottom() < 560.0
+    assert scene.slab.shown.find(library) is .Some
 
-    let panel = ui.Scene.open<Msg>(256u64, 380.0, 400.0)
-    panel.prefer(.Instant)
-    let _ = panel.step_with(state, mut sh, text, draw_panel)
-    let root = ui.key("panel_root")
-    let toggle = root.child("panel_player").child("transport").child("toggle")
-    let selection = root.child("panel_read").child("r1").child("selection")
-    let .Some(idle) = panel.a11y.node(toggle) else { assert false; return }
-    assert (idle.flags & ui.DISABLED) != 0u8
-    let .Some(action) = panel.a11y.node(selection) else { assert false; return }
-    assert (action.flags & ui.DISABLED) == 0u8
-    let .Some(footer) = panel.slab.shown.find(root.child("panel_footer")) else { assert false; return }
-    assert panel.slab.shown.presented[footer].bottom() <= 400.0
+    let voices = panel.child("root").child("sidebar").child("navigation").child("nav_voices").child("action")
+    let .Some(voice_index) = scene.slab.shown.find(voices) else { assert false; return }
+    let voice_rect = scene.slab.shown.presented[voice_index]
+    scene.input_with(mut state, .Down { x: voice_rect.x + 12.0, y: voice_rect.y + 12.0 }, draw, on)
+    scene.input_with(mut state, .Up { x: voice_rect.x + 12.0, y: voice_rect.y + 12.0 }, draw, on)
+    assert state.page is .Voices && state.settings_presentation is .Overlay
 
-    state.player.state = "paused"
-    panel.invalidate()
-    let _ = panel.step_with(state, mut sh, text, draw_panel)
-    assert panel.a11y.speak(toggle).contains("Resume")
-    panel.input_with(mut state, .Activate { id: toggle }, draw_panel, on)
-    assert state.pending is .Some(.Toggle)
+    // A point within the panel's padding must not dismiss the overlay.
+    scene.input_with(mut state, .Down { x: rect.x + 6.0, y: rect.y + 40.0 }, draw, on)
+    scene.input_with(mut state, .Up { x: rect.x + 6.0, y: rect.y + 40.0 }, draw, on)
+    assert state.settings_presentation is .Overlay
+
+    scene.input_with(mut state, .Down { x: 10.0, y: 200.0 }, draw, on)
+    scene.input_with(mut state, .Up { x: 10.0, y: 200.0 }, draw, on)
+    assert state.settings_presentation is .Hidden
+    assert state.library_open_id == "book" && state.library_search.value == "sample"
+    let _ = scene.step_with(state, mut sh, text, draw)
+    assert scene.slab.shown.find(overlay) is .None
+}
+
+test "Standalone Settings does not open Library and repeated requests focus the intended window" {
+    let state = State { host: talk_host.HostHandle { box_id: 0u64 }, page: .Shortcuts }
+    show_settings(mut state, .Window)
+    assert state.settings_presentation is .Window && !state.window_visible
+    assert state.foreground is .Some(.Settings)
+    state.foreground = .None
+    show_settings(mut state, .Window)
+    assert state.foreground is .Some(.Settings) && state.page is .Shortcuts
+
+    show_library(mut state)
+    assert state.window_visible && state.settings_presentation is .Window
+    assert state.foreground is .Some(.Library)
+    state.foreground = .None
+    show_library(mut state)
+    assert state.foreground is .Some(.Library)
+
+    close_settings(mut state)
+    assert state.window_visible && state.settings_presentation is .Hidden
 }

@@ -3904,7 +3904,7 @@ fn draw_settings_view(s: State, mut v: ui.View<Msg>) {
 
     v.row("root", ui.Box { h: .Fill, style: root_st }, { mut v =>
         v.col("sidebar", ui.Box { w: .Fixed(200.0), h: .Fill, gap: 4.0, style: side_st }, { mut v =>
-            v.text("brand", "Talk to Me", brand_st)
+            v.text("brand", "Settings", brand_st)
             v.spacer("brand_gap", .Fill, .Fixed(12.0))
             v.scroll("navigation", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }, { mut v =>
                 let pages: [Page] = [.General, .Models, .Voices, .Sources, .Briefing, .Dictionary, .History, .Shortcuts, .Permissions, .About]
